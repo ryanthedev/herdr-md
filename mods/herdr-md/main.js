@@ -1285,7 +1285,9 @@ export default class Md extends View {
         .child(this.block(tok, i, t)))
       .when(Boolean(m?.note) && m?.last, el => el.child(
         h_flex().mt(6).mb(10).gap(10).items_start().px(14).py(10).rounded(8).bg(t.surface).border_1().border_color(color)
-          .opacity(this.noteAlpha).transition("opacity", { duration: 280, easing: "ease-out" })
+          // Under a table row an opacity transition never finishes and the card
+          // stays invisible (its space is kept); the note still types in.
+          .opacity(this.noteAlpha).when(!tr, el => el.transition("opacity", { duration: 280, easing: "ease-out" }))
           .child(div().flex_none().text_size(12).font_semibold().text_color(color).child(`✦ Claude${this.notes.highlights.length > 1 ? ` ${m.k + 1}` : ""}`))
           .child(div().flex_1().min_w(0).text_size(14).child(this.typed === Infinity
             ? this.inline(`note-${i}`, m.note)
