@@ -101,6 +101,8 @@ const REMOTE_HOME = {};   // machine -> promise of its $HOME
 const REMOTE_IMG_MAX = 20 << 20, REMOTE_VIDEO_MAX = 32 << 20;
 const NOTES = () => `${home()}/.cache/herdr-md`;
 const noteKey = file => file.replace(/[^a-zA-Z0-9]+/g, "_") + ".json";
+// The pin file of the terminal that opened a viewer (mdh's sel_file spells it the same way).
+const selFile = terminal => "selection-" + terminal.replace(/[^a-zA-Z0-9]+/g, "_") + ".json";
 // The ctrl-p picker: recently opened files (newest first), its row height, how
 // many blocks a preview renders, and how long the selection must rest before
 // a file is read for the preview (so holding ctrl-n never waits on disk).
@@ -1913,12 +1915,22 @@ export default class Md extends View {
 
   yank() { const { text } = this.selection(); exec("sh", ["-c", 'printf %s "$1" | LANG=en_US.UTF-8 pbcopy', "yank", text]); this.flash = "copied"; }
 
-  // Pin the selection for Claude: `mdh sel` prints it.
+  // Pin the selection for Claude: `mdh sel` prints it. A viewer opened by
+  // `mdh open` knows its owner terminal (props.owner) and also pins into that
+  // terminal's own file, so two agents reviewing at once don't trade pins; with
+  // props.notify it tells that terminal, so nobody has to say "look".
   share() {
     const sel = this.selection();
     this.picked = this.range();
-    const nd = this.notesDir();
-    if (nd) this.ex("sh", ["-c", 'mkdir -p "$1" && printf %s "$2" > "$1/selection.json"', "share", nd, JSON.stringify({ ...sel, at: new Date().toISOString() })]).catch(() => {});
+    const nd = this.notesDir(), owner = props()?.owner, body = JSON.stringify({ ...sel, at: new Date().toISOString() });
+    const files = ["selection.json", ...(owner ? [selFile(owner)] : [])];
+    if (nd) this.ex("sh", ["-c", 'mkdir -p "$1" && d="$1" b="$2" && shift 2 && for f; do printf %s "$b" > "$d/$f"; done', "share", nd, body, ...files]).catch(() => {});
+    if (owner && props()?.notify) {
+      const where = `${(sel.file ?? "").split("/").pop()}:${sel.lines[0]}-${sel.lines[1]}`;
+      exec("hc", ["send", owner, `📌 pinned ${where} in herdr-md: run \`mdh sel\``]).then(r => {
+        if (r.code !== 0) this.flash = `📌 pinned, but couldn't tell ${owner}`;
+      }).catch(() => {});
+    }
     this.flash = `📌 pinned lines ${sel.lines[0]}–${sel.lines[1]} for Claude · ask it about "this" · Esc unpins`;
   }
 
@@ -2002,7 +2014,7 @@ export default class Md extends View {
       case "escape":
         if (this.anchor !== null) this.anchor = null;
         else if (this.searching) return this.closeSearch(cx);
-        else { this.picked = null; const nd = this.notesDir(); if (nd) this.ex("rm", ["-f", `${nd}/selection.json`]).catch(() => {}); }
+        else { this.picked = null; const nd = this.notesDir(), owner = props()?.owner; if (nd) this.ex("rm", ["-f", `${nd}/selection.json`, ...(owner ? [`${nd}/${selFile(owner)}`] : [])]).catch(() => {}); }
         return cx.notify();
       case "#": this.numbers = nextNumberMode(this.numbers); this.flash = `line numbers: ${this.numbers}`; this.saveCursor(); return cx.notify();
       case "C": this.look = nextLook(this.look); this.flash = `cursor: ${LOOK_NAMES[this.look]} · C next look · B motion`; this.saveCursor(); return cx.notify();
