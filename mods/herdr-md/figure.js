@@ -5,7 +5,7 @@ export function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i
 
 // Herdr's writeTextFile takes 1 MiB at most: text in pieces of at most n UTF-16 units
 // (UTF-8 is at most 4 bytes for each), never splitting a surrogate pair.
-export function pieces(text, n) {
+export function pieces(text, n = 256 << 10) {
   const out = [];
   for (let i = 0; i < text.length;) {
     let end = Math.min(i + n, text.length);
@@ -23,7 +23,7 @@ export const EX_EM = 0.442;
 // Rendered first in each batch: its height is 50em, which gives the viewBox units per
 // em, and put before a formula it raises the top so far that the extra height is the
 // formula's depth below the baseline.
-export const STRUT = "\\rule{0pt}{50em}";
+export const STRUT_EM = 50, STRUT = `\\rule{0pt}{${STRUT_EM}em}`;
 
 // The group at s[i]: "{...}" (nested), or one control sequence or character. [text, end].
 function group(s, i) {
@@ -143,7 +143,7 @@ export function displayMath(svg, units, emPx) {
 // Inline math sits in a line of text, which centers an image on the line (`center`
 // px above the baseline). Pad the SVG so its baseline lands on the text's.
 // depthUnits: how far the formula reaches below its baseline, in viewBox units.
-export function inlineMath(svg, units, emPx, depthUnits, center) {
+export function inlineSvg(svg, units, emPx, depthUnits, center) {
   const vb = viewBox(svg), w = Math.ceil(vb[2] / units * emPx), h = vb[3] / units * emPx;
   const depth = depthUnits / units * emPx, above = h - depth;
   // Centered, the image's middle is at `center`: above - center must equal half its height.

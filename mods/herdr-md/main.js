@@ -20,7 +20,7 @@ import { marked, splitChunks, capSource, refDefs, lexChunk, blocks, LEX_MAX } fr
 import { inlineMath, splitInline, texToUnicode } from "./tex.js";
 import { hash as bhash, diffBlocks, slug, labelOf, inlineRoles, footnoteBackId, alertOf, ALERTS, nextNumberMode, ordinals, gutterLabel, nextLook, nextMotion, parseCursorPref, cursorParts, LOOK_NAMES } from "./doc.js";
 import { cacheFlow } from "./flow-cache.js";
-import { fnv, pieces, mathFile, EX_EM, STRUT, texDefs, texBatch, ratexResults, viewBox, displayMath, inlineMath as inlineMathSvg, fontCss, mermaidConfig, mermaidSvg } from "./figure.js";
+import { fnv, pieces, mathFile, EX_EM, STRUT, STRUT_EM, texDefs, texBatch, ratexResults, viewBox, displayMath, inlineSvg, fontCss, mermaidConfig, mermaidSvg } from "./figure.js";
 import { listFiles, parseRecent, pushRecent, rank, runs, previewSource, parseConfig, layoutOf, sizeOf, within, shape, shorten } from "./picker.js";
 import { VIDEO_FPS, stopped, command, tick } from "./video.js";
 import { machineCandidates, STAT_SH, parseStats, CHUNK, CHUNK_SH, slices } from "./remote.js";
@@ -35,7 +35,7 @@ const isMath = tok => tok.type === "math" || (tok.type === "code" && /^(math|lat
 // Body text in the person's terminal font (BerkeleyMono), falling back to Geist.
 const BODY = () => settings().font_family || "Geist";
 const SIZE = { body: 15, h1: 34, h2: 26, h3: 21, h4: 18, h5: 16, h6: 15 };
-// Math is sized in px per ex, MathJax's unit (figure.js converts): this sets display math to the body text size.
+// Math is sized in px per ex, the unit MathJax used, so figure keys kept their sizes; EX_EM converts. This sets display math to the body text size.
 const MATH_EX = SIZE.body / 2;
 const MAX_W = 960, PAD = 64, TOP = 28;
 // The height assumed for a row not yet measured; a spacer() takes it too, so positions agree.
@@ -101,10 +101,11 @@ async function write(path, text) {
   catch (e) { if ((await exec("test", ["-f", path])).code !== 0) throw e; }
 }
 let tmpSeq = 0, swept;
-const tmpFile = ext => `${appHome()}/${CACHE}/tmp/${Date.now()}-${++tmpSeq}.${ext}`;
+// Random too: viewers opening together each count from 0 in the same millisecond.
+const tmpFile = ext => `${appHome()}/${CACHE}/tmp/${Date.now()}-${++tmpSeq}-${Math.random().toString(36).slice(2, 10)}.${ext}`;
 // Past writeTextFile's 1 MiB (a big diagram), pieces are joined by cat and moved into place.
 async function put(path, text) {
-  const parts = pieces(text, 256 << 10);
+  const parts = pieces(text);
   if (parts.length === 1) return write(path, text);
   const files = parts.map(() => tmpFile("part"));
   try {
@@ -192,13 +193,13 @@ async function mathRun(jobs, color, inline) {
     const r = await exec(bin, ["--input", file, "--stdout", "--padding", "0", "--color", color, ...(inline ? ["--inline"] : [])], { timeout: 120000 });
     const res = ratexResults(r.stdout, r.stderr, lines.length), strut = res[0].svg && viewBox(res[0].svg);
     if (!strut) throw new Error((r.stderr || `render-svg exited ${r.code}`).trim().split("\n").pop());
-    const units = strut[3] / 50;
+    const units = strut[3] / STRUT_EM;
     return Promise.all(jobs.map(async (j, k) => {
       const one = res[1 + k];
       if (!one.svg) return { error: `TeX error: ${one.error}` };
-      const emPx = (j.exPx || (inline ? 7.5 : 9.5)) / EX_EM;
+      const emPx = j.exPx / EX_EM;
       const lifted = inline && res[1 + jobs.length + k].svg;
-      const out = inline ? inlineMathSvg(one.svg, units, emPx, lifted ? viewBox(lifted)[3] - strut[3] : 0, j.center ?? (j.exPx || 7.5) * 0.66)
+      const out = inline ? inlineSvg(one.svg, units, emPx, lifted ? viewBox(lifted)[3] - strut[3] : 0, j.exPx * 0.66)
         : displayMath(one.svg, units, emPx);
       await put(j.out, out.svg);
       return { w: out.w, h: out.h };
@@ -220,7 +221,7 @@ async function goodDefs(defs) {
   finally { exec("rm", ["-f", file]).catch(() => {}); }
 }
 
-// jobs: [{ kind: "math" | "mermaid", src, out, color?, colors?, font?, exPx?, inline?, scale? }]
+// jobs: [{ kind: "math" | "mermaid", src, out, color?, colors?, font?, exPx (math), inline?, scale? }]
 // -> [{ out, w, h } | { out, error }], in order. An output is reused while its `out.json`
 // sidecar ({ w, h, v }) says it came from this renderer.
 async function renderJobs(jobs) {
@@ -245,23 +246,24 @@ async function renderJobs(jobs) {
       return { todo: true, v };
     } catch (e) { return { error: String(e.message || e) }; }
   }));
-  const math = new Map();
+  // results[k] is { todo, v } (render it, stamp v) until done() puts its size or error there.
+  const runs = new Map();   // one render-svg run per colour and style
   prepared.forEach((j, k) => {
     if (!results[k].todo || j.kind !== "math") return;
     const key = `${hex6(j.color)} ${Boolean(j.inline)}`;
-    math.set(key, [...(math.get(key) || []), k]);
+    if (!runs.has(key)) runs.set(key, { color: hex6(j.color), inline: Boolean(j.inline), ks: [] });
+    runs.get(key).ks.push(k);
   });
   const done = async (k, size) => {
     const { v } = results[k];
     results[k] = size;
     if (!size.error) await put(`${prepared[k].out}.json`, JSON.stringify({ ...size, v }));
   };
-  for (const [key, ks] of math) {
-    const [color, inline] = key.split(" ");
+  for (const { color, inline, ks } of runs.values()) {
     for (let i = 0; i < ks.length; i += TEX_RUN) {
       const run = ks.slice(i, i + TEX_RUN);
       let sizes;
-      try { sizes = await mathRun(run.map(k => prepared[k]), color, inline === "true"); }
+      try { sizes = await mathRun(run.map(k => prepared[k]), color, inline); }
       catch (e) { sizes = run.map(() => ({ error: String(e.message || e) })); }
       for (const [n, k] of run.entries()) await done(k, sizes[n]);
     }
@@ -1098,7 +1100,7 @@ export default class Md extends View {
   }
 
   // Render every display formula and Mermaid diagram not already cached, in one
-  // batch (one renderer process). A figure keeps showing its old
+  // batch (one render-svg run for the math). A figure keeps showing its old
   // image (the last theme's) until the new one is ready, so nothing jumps.
   async renderFigures(tokens) {
     const t = theme(), font = settings().font_family || "sans-serif", jobs = [], waiting = [];
@@ -1802,7 +1804,8 @@ export default class Md extends View {
         this.pv = pv; this.pick.pvY = 0; this.pvLoading = false;
         cx.notify();
         // Math and diagrams this machine already rendered (any document, same
-        // source and colors) show as images; the rest stay placeholders.
+        // source and colors) show as images; the rest stay placeholders, as does
+        // math using another formula's macros (its file is named by them: mathFile).
         const root = `${appHome()}/${FIG}`; let found = false;
         for (const b of pv.blocks) {
           if (!b.fig || this.figs[b.fig]?.path) continue;

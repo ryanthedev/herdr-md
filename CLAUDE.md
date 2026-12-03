@@ -29,6 +29,8 @@ Herdr's own docs are the truth: `~/.config/herdr-app/AGENTS.md`, `gpui-kit.d.ts`
 - `herdr-app shot` can hand back a stale frame from a window that isn't redrawing: if two shots match after a change, capture the window itself (`screencapture -x -o -l<theGrid window id>`).
 - An `Input`'s `submit` and the view's `on_key_down` both see Enter: act in one, or a single press acts twice.
 - `exec()` won't start a program given an argument of about 1 KB or more (code -1, nothing runs), and has no stdin: pass big payloads through a file under `.cache`.
+- `writeTextFile` refuses more than 1 MiB (the d.ts only documents the read cap): `put()` in main.js writes in pieces.
+- Changing how figures look (`figure.js`, the renderer section of `main.js`)? Bump `RENDERER`, or cached figures keep the old look.
 
 ## Commits
 

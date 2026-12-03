@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pieces, mathFile, macros, texLine, texDefs, texBatch, ratexResults, displayMath, inlineMath, mermaidSvg, fontCss } from "../mods/herdr-md/figure.js";
+import { pieces, mathFile, macros, texLine, texDefs, texBatch, ratexResults, displayMath, inlineSvg, mermaidSvg, fontCss } from "../mods/herdr-md/figure.js";
 
 test("texLine joins lines, drops comments and \\require, keeps \\%", () => {
   assert.deepEqual(texLine("a % note\n+ b \\% c\n\\require{cancel}d"), ["a + b \\% c d", null]);
@@ -32,10 +32,10 @@ test("displayMath sizes by em", () => {
   assert.match(r.svg, /^<svg width="40" height="20" xmlns/);
 });
 
-test("inlineMath pads so the baseline sits on the text's", () => {
+test("inlineSvg pads so the baseline sits on the text's", () => {
   // 20px tall, 5px of it below the baseline; the line centres images 6px above it.
   // The middle must sit 15 - 6 = 9px below the top, so 2px go on top: 22px, viewBox -4.
-  const r = inlineMath(svg(40, 40), 40, 20, 10, 6);
+  const r = inlineSvg(svg(40, 40), 40, 20, 10, 6);
   assert.equal(r.h, 22);
   assert.match(r.svg, /viewBox="0 -4 40 44"/);
 });

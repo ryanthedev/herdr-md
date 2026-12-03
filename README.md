@@ -68,7 +68,7 @@ on that machine where Herdr is the window showing it. Herdr can't watch a remote
 folder, so the viewer polls every 1.5 s. Images and videos are copied over (images up
 to 20 MB, videos up to 32 MB) into `.cache/`.
 
-**What it runs:** `render-svg` and `merman-cli` (figures), `ffmpeg`/`ffprobe` (video frames), `cp`, `mkdir`, `sips`, `pbcopy`. It
+**What it runs:** `render-svg` and `merman-cli` (figures, with `fc-match`, `find`, `wc`, `uname` and `cksum` to pick fonts and stamp the cache), `ffmpeg`/`ffprobe` (video frames), `cp`, `mkdir`, `sips`, `pbcopy`. It
 reads the file you open and the images it links, writes only inside its own
 folder (`.cache/`) and `~/.cache/herdr-md/` (highlights and your selection),
 and fetches nothing from the network. Remote images in documents are never fetched.

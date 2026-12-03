@@ -42,7 +42,7 @@ on the person's PATH, since opening files and every agent feature go through it:
 - Paragraph and cell text: `TextView.markdown` (inherits size and font, ignores parent color). Headings are plain text so they can be colored.
 - `figure.js` and `renderJobs` in `main.js`: [RaTeX](https://github.com/erweixin/RaTeX)'s `render-svg` for math (SVG with glyphs as paths, in the theme foreground; macro definitions rewritten as `\gdef` and carried to later formulas in the batch; inline depth measured against a tall strut) and [merman-cli](https://github.com/Latias94/merman) for Mermaid: SVG (`--svg-pipeline resvg-safe`, for GPUI's resvg) with transparent background and theme variables. merman measures labels with font files passed in (the viewer's family, then sans and per-script fallbacks), and the SVG names the same families.
 - `mdh` (Python 3): `open`, `hl`, `focus`, `clear`, `show`, `sel`.
-- `herdr` APIs: `props`, `readTextFile`, `watchFolder`, `exec`, `theme`, `settings`, `home`, `nextCommand`, `panes`. Programs: `render-svg`, `merman-cli`, `fc-match`, `cp`, `mkdir`, `sips`, `pbcopy`.
+- `herdr` APIs: `props`, `readTextFile`, `watchFolder`, `exec`, `theme`, `settings`, `home`, `nextCommand`, `panes`. Programs: `render-svg`, `merman-cli`, `fc-match`, `find`, `wc`, `uname`, `cksum`, `sh`, `cat`, `rm`, `test`, `cp`, `mkdir`, `sips`, `pbcopy`.
 
 ## Watch out
 
