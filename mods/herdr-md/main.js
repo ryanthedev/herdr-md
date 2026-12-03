@@ -889,7 +889,7 @@ export default class Md extends View {
   }
 
   // Render every display formula and Mermaid diagram not already cached, in one
-  // batch (one Chrome launch for all diagrams). A figure keeps showing its old
+  // batch (one renderer process). A figure keeps showing its old
   // image (the last theme's) until the new one is ready, so nothing jumps.
   async renderFigures(tokens) {
     const t = theme(), font = settings().font_family || "sans-serif", jobs = [], waiting = [];
@@ -918,15 +918,15 @@ export default class Md extends View {
     for (const [tok, key] of waiting) tok.fig = key;
   }
 
-  // Run the batch renderer, installing its npm packages on first use
-  // (MathJax and mermaid-cli; Chrome itself is not downloaded).
+  // Run the batch renderer, installing its npm package (MathJax) on first use.
+  // Mermaid needs merman-cli on the machine; nothing is downloaded for it.
   async runRenderer(jobs) {
     const dir = `${appHome()}/mods/${MOD}/render`;
     // One promise, so figures and inline formulas met together share one npm install.
     this.deps ??= (async () => {
       const has = await exec("test", ["-d", `${dir}/node_modules/mathjax-full`]);
       if (has.code !== 0) {
-        const i = await exec("sh", ["-c", 'cd "$1" && PUPPETEER_SKIP_DOWNLOAD=1 npm install --no-audit --no-fund --silent', "install", dir]);
+        const i = await exec("sh", ["-c", 'cd "$1" && npm install --no-audit --no-fund --silent', "install", dir]);
         if (i.code !== 0) throw new Error(`npm install failed (Node.js and npm are needed): ${(i.stderr || "").slice(0, 160)}`);
       }
     })();

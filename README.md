@@ -50,10 +50,11 @@ ln -s ~/.config/herdr-app/mods/herdr-md/mdh ~/.local/bin/mdh   # the CLI for age
 
 **Needs:** Herdr desktop app. For math and Mermaid, Node.js with npm (the mod
 runs `npm install` in its `render/` folder the first time it meets a formula or
-diagram, about 400 MB with Mermaid's tooling) and, for Mermaid only, an
-installed Chrome, Chromium, Brave or Edge (none is downloaded; set
-`CHROME_PATH` if yours is elsewhere). Without them everything else works and
-figures show their source. Videos need `ffmpeg` (Homebrew's is found).
+diagram) and, for Mermaid only,
+[merman-cli](https://github.com/Latias94/merman), a native Mermaid renderer
+(`cargo install merman-cli`, or a prebuilt binary from its releases; set
+`MERMAN_CLI` if it isn't on `PATH`, `~/.cargo/bin` or Homebrew's bin). Without
+them everything else works and figures show their source. Videos need `ffmpeg` (Homebrew's is found).
 Built and tested on macOS; image sizing (`sips`) and
 copy (`pbcopy`) are macOS tools.
 
@@ -239,5 +240,5 @@ edit here and run `scripts/dev-sync.sh` to copy the mod into
 ## License
 
 MIT. Bundles [marked](https://github.com/markedjs/marked) (MIT,
-`mods/herdr-md/marked.LICENSE.md`); MathJax and mermaid-cli are installed from
-npm on first use under their own licenses.
+`mods/herdr-md/marked.LICENSE.md`); MathJax is installed from npm on first use
+and merman-cli by you, each under its own license.

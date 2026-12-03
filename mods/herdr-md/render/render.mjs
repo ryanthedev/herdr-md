@@ -1,10 +1,13 @@
 // Batch renderer for the md viewer: TeX -> SVG (MathJax, no browser) and
-// Mermaid -> PNG (mermaid-cli driving the installed Chrome, one browser per batch).
+// Mermaid -> PNG (merman-cli, a native Mermaid renderer; no browser).
 //   node render.mjs jobs.json | '<jobs JSON>'   ->  prints [{ out, w, h, error? }] (w/h in CSS px)
 // jobs: [{ kind: "math" | "mermaid", src, out, color, font, display?, scale? }]
 // scale: Mermaid's device pixel ratio (default 2; the zoom overlay asks for 4).
 // A job whose `out` exists is skipped (outputs are named by content hash).
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 // The mod passes a path to a jobs file: Herdr's exec() won't start a program given
 // an argument of about 1 KB or more. Inline JSON still works for running it by hand.
@@ -61,51 +64,89 @@ function inlineSvg(job, svg) {
 }
 
 // ---- mermaid ----
-// An installed Chrome-family browser drives Mermaid; none is downloaded.
-function chrome() {
-  const found = [
-    process.env.PUPPETEER_EXECUTABLE_PATH, process.env.CHROME_PATH,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-  ].find(p => p && fs.existsSync(p));
-  if (!found) throw new Error("Mermaid needs Chrome, Chromium, Brave or Edge installed (or set CHROME_PATH)");
-  return found;
+// merman-cli: https://github.com/Latias94/merman. A Herdr started from the Dock
+// lacks cargo's and Homebrew's bin on PATH, so those are searched too.
+const EXE = process.platform === "win32" ? ".exe" : "";
+const SEARCH = [...(process.env.PATH || "").split(path.delimiter), path.join(os.homedir(), ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
+function which(name) {
+  return SEARCH.map(d => d && path.join(d, name + EXE)).find(p => p && fs.existsSync(p));
 }
-let browser, renderMermaid;
-async function mermaid(job) {
-  if (!browser) {
-    ({ renderMermaid } = await import("@mermaid-js/mermaid-cli"));
-    const puppeteer = (await import("puppeteer")).default;
-    browser = await puppeteer.launch({ headless: "shell", executablePath: chrome() });
+let merman;
+function mermanCli() {
+  merman ??= [process.env.MERMAN_CLI].find(p => p && fs.existsSync(p)) || which("merman-cli");
+  if (!merman) throw new Error("Mermaid needs merman-cli: cargo install merman-cli, or a release from github.com/Latias94/merman (or set MERMAN_CLI)");
+  return merman;
+}
+
+// merman's own system-font lookup refuses most fonts (a hard size cap), so files are
+// passed in: the viewer's family, then sans and CJK fallbacks (a missing glyph is a box).
+const MAC_FONT_DIRS = [path.join(os.homedir(), "Library/Fonts"), "/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental"];
+const FALLBACK_FONTS = {
+  darwin: ["/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"],
+  win32: ["C:\\Windows\\Fonts\\arial.ttf", "C:\\Windows\\Fonts\\msyh.ttc"],
+};
+const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+function fcMatch(pattern) {
+  const fc = which("fc-match"); if (!fc) return null;
+  const r = spawnSync(fc, ["-f", "%{file}", pattern], { encoding: "utf8", timeout: 5000 });
+  return r.status === 0 && r.stdout ? r.stdout : null;
+}
+function macFont(family) {
+  const want = norm(family), found = [];
+  for (const dir of MAC_FONT_DIRS) {
+    let names = []; try { names = fs.readdirSync(dir); } catch {}
+    for (const n of names) if (/\.(ttf|otf|ttc)$/i.test(n) && norm(n.replace(/\.\w+$/, "")).startsWith(want)) found.push(path.join(dir, n));
   }
-  const c = job.colors || {};
-  const { data } = await renderMermaid(browser, job.src, "png", {
-    viewport: { width: 1200, height: 800, deviceScaleFactor: job.scale || 2 },
-    backgroundColor: "transparent",
-    mermaidConfig: {
-      theme: "base",
-      fontFamily: job.font || "sans-serif",
-      themeVariables: {
-        darkMode: true, background: "transparent", fontFamily: job.font || "sans-serif", fontSize: "15px",
-        primaryColor: c.surface || "#24283b", primaryTextColor: c.fg || "#c0caf5", primaryBorderColor: c.blue || "#7aa2f7",
-        secondaryColor: c.raised || "#2f334d", tertiaryColor: c.bg || "#1a1b26", lineColor: c.dim || "#565f89",
-        textColor: c.fg || "#c0caf5", mainBkg: c.surface || "#24283b", nodeBorder: c.blue || "#7aa2f7",
-        clusterBkg: c.bg || "#1a1b26", clusterBorder: c.dim || "#565f89", edgeLabelBackground: c.bg || "#1a1b26",
-        noteBkgColor: c.raised || "#2f334d", noteTextColor: c.fg || "#c0caf5", noteBorderColor: c.purple || "#bb9af7",
-        actorBkg: c.surface || "#24283b", actorBorder: c.blue || "#7aa2f7", actorTextColor: c.fg || "#c0caf5",
-        signalColor: c.fg || "#c0caf5", signalTextColor: c.fg || "#c0caf5", labelBoxBkgColor: c.surface || "#24283b",
-      },
+  // The upright face: "Family.ttf" or "Family-Regular.ttf" over bold and italic.
+  return found.sort((a, b) => rank(a) - rank(b))[0] || null;
+  function rank(f) { const rest = norm(path.basename(f).replace(/\.\w+$/, "")).slice(want.length); return rest === "" || rest === "regular" ? 0 : rest.length; }
+}
+const fontCache = new Map();
+function fontFiles(font) {
+  const family = (font || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
+  if (fontCache.has(family)) return fontCache.get(family);
+  const files = [
+    family && (fcMatch(family) || (process.platform === "darwin" ? macFont(family) : null)),
+    fcMatch("sans-serif"), fcMatch("sans-serif:lang=zh-cn"),
+    ...(FALLBACK_FONTS[process.platform] || []),
+  ];
+  const list = [...new Set(files.filter(f => f && fs.existsSync(f)))];
+  fontCache.set(family, list);
+  return list;
+}
+
+let tmp;
+function mermaid(job) {
+  const c = job.colors || {}, font = job.font || "sans-serif", scale = job.scale || 2;
+  const config = {
+    theme: "base",
+    fontFamily: font,
+    themeVariables: {
+      darkMode: true, background: "transparent", fontFamily: font, fontSize: "15px",
+      primaryColor: c.surface || "#24283b", primaryTextColor: c.fg || "#c0caf5", primaryBorderColor: c.blue || "#7aa2f7",
+      secondaryColor: c.raised || "#2f334d", tertiaryColor: c.bg || "#1a1b26", lineColor: c.dim || "#565f89",
+      textColor: c.fg || "#c0caf5", mainBkg: c.surface || "#24283b", nodeBorder: c.blue || "#7aa2f7",
+      clusterBkg: c.bg || "#1a1b26", clusterBorder: c.dim || "#565f89", edgeLabelBackground: c.bg || "#1a1b26",
+      noteBkgColor: c.raised || "#2f334d", noteTextColor: c.fg || "#c0caf5", noteBorderColor: c.purple || "#bb9af7",
+      actorBkg: c.surface || "#24283b", actorBorder: c.blue || "#7aa2f7", actorTextColor: c.fg || "#c0caf5",
+      signalColor: c.fg || "#c0caf5", signalTextColor: c.fg || "#c0caf5", labelBoxBkgColor: c.surface || "#24283b",
     },
-  });
-  const buf = Buffer.from(data);
-  fs.writeFileSync(job.out, buf);
-  const { w, h } = pngSize(buf);
-  const k = job.scale || 2;
-  return { w: Math.round(w / k), h: Math.round(h / k) };
+  };
+  tmp ??= fs.mkdtempSync(path.join(os.tmpdir(), "herdr-md-"));
+  const cfg = path.join(tmp, "mermaid.json");
+  fs.writeFileSync(cfg, JSON.stringify(config));
+  const fonts = fontFiles(font);
+  const args = ["render", "-", "-q", "-f", "png", "-s", String(scale), "-b", "transparent", "-c", cfg, "-o", job.out,
+    // Gantt's "today" line uses the real date, as Mermaid in a browser does.
+    "--system-clock", "--system-timezone",
+    // The 4096px default would quietly shrink a wide diagram at the zoom overlay's 4x.
+    "--raster-max-width", "16384", "--raster-max-height", "16384", "--raster-max-pixels", String(8192 * 8192),
+    ...(fonts.length ? ["--font-system", "off", ...fonts.flatMap(f => ["--font-file", f])] : [])];
+  const r = spawnSync(mermanCli(), args, { input: job.src, encoding: "utf8", timeout: 30000 });
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error((r.stderr || `merman-cli exited ${r.status}`).trim().split("\n")[0]);
+  const { w, h } = pngSize(fs.readFileSync(job.out));
+  return { w: Math.round(w / scale), h: Math.round(h / scale) };
 }
 
 for (const job of jobs) {
@@ -118,5 +159,5 @@ for (const job of jobs) {
     results.push({ out: job.out, error: String(e.message || e).split("\n")[0].slice(0, 200) });
   }
 }
-if (browser) await browser.close();
+if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
 process.stdout.write(JSON.stringify(results));
