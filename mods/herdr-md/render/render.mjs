@@ -174,6 +174,9 @@ function mermaid(job) {
     .replace("<svg", `<svg width="${Math.round(w * k)}" height="${Math.round(h * k)}"`))
     // A diagram's own %%{init}%% fontFamily overrides ours, but merman can only measure
     // with the files it was given: name those, so what's drawn matches what was measured.
+    // <style> quotes names with a raw ": an unmatched leftover makes the value invalid,
+    // and a tspan it reaches falls back to serif instead of inheriting.
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, css => css.replace(/font-family:(?:"[^"]*"|[^;"}<])*/g, `font-family:${f.css}`))
     .replace(/font-family:(?:&quot;|&#39;|[^;"}<])*/g, `font-family:${f.css}`)
     .replace(/font-family="[^"]*"/g, `font-family="${f.css}"`);
   writeAtomic(job.out, svg);
