@@ -1,13 +1,13 @@
 // Batch renderer for the md viewer: TeX -> SVG (MathJax, no browser) and
 // Mermaid -> PNG (mermaid-cli driving the installed Chrome, one browser per batch).
-//   node render.mjs '<jobs JSON>' | jobs.json   ->  prints [{ out, w, h, error? }] (w/h in CSS px)
+//   node render.mjs jobs.json | '<jobs JSON>'   ->  prints [{ out, w, h, error? }] (w/h in CSS px)
 // jobs: [{ kind: "math" | "mermaid", src, out, color, font, display?, scale? }]
 // scale: Mermaid's device pixel ratio (default 2; the zoom overlay asks for 4).
 // A job whose `out` exists is skipped (outputs are named by content hash).
 import fs from "node:fs";
 
-// The jobs arrive as a JSON argument (a mod can't write temp files outside its
-// app folder when it's installed as a symlink), or as a path to a JSON file.
+// The mod passes a path to a jobs file: Herdr's exec() won't start a program given
+// an argument of about 1 KB or more. Inline JSON still works for running it by hand.
 const arg = process.argv[2] ?? "[]";
 const jobs = JSON.parse(arg.trimStart().startsWith("[") ? arg : fs.readFileSync(arg, "utf8"));
 const results = [];
