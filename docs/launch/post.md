@@ -45,7 +45,7 @@ and the source text.
 
 - The Herdr desktop app. Built and tested on macOS only.
 - Python 3 for `mdh`.
-- For math: Node.js with npm. The first figure triggers a one-time
+- For math and Mermaid: Node.js. The first formula triggers a one-time
   `npm install` of MathJax, the mod's only network access. Mermaid needs
   [merman-cli](https://github.com/Latias94/merman), a native renderer.
   Without them, figures show their source. Remote images are never fetched.

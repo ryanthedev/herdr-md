@@ -84,9 +84,9 @@ function mermanCli() {
 const FONT_BUDGET = 64 << 20;
 const SCRIPTS = ["zh-cn", "ko", "ar", "he"];
 const MAC_FONT_DIRS = [path.join(os.homedir(), "Library/Fonts"), "/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental"];
-const FALLBACK_FONTS = {   // [family, file], sans first
-  darwin: [["Helvetica", "/System/Library/Fonts/Helvetica.ttc"], ["Hiragino Sans GB", "/System/Library/Fonts/Hiragino Sans GB.ttc"],
-    ["Arial Unicode MS", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"]],
+// [family, file], sans first. Arial Unicode covers CJK, kana, Hangul, Arabic and Hebrew.
+const FALLBACK_FONTS = {
+  darwin: [["Helvetica", "/System/Library/Fonts/Helvetica.ttc"], ["Arial Unicode MS", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"]],
   win32: [["Arial", "C:\\Windows\\Fonts\\arial.ttf"], ["Microsoft YaHei", "C:\\Windows\\Fonts\\msyh.ttc"], ["Malgun Gothic", "C:\\Windows\\Fonts\\malgun.ttf"]],
 };
 const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -110,24 +110,26 @@ function macFont(family) {
 }
 const fontCache = new Map();
 // { files, css }: the font files for merman and the CSS family list naming them.
+// Platform fallbacks go before per-script ones, which only fill what budget is left.
 function fonts(font) {
   const family = (font || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
   if (fontCache.has(family)) return fontCache.get(family);
   const mac = process.platform === "darwin" && family && macFont(family);
   const fallback = FALLBACK_FONTS[process.platform] || [];
-  const named = [
+  const all = [
     family && (fcMatch(family, family) || (mac ? [family, mac] : null)),
-    fcMatch("sans-serif") || fallback[0],
-  ].filter(Boolean);
-  const all = [...named.map(f => f[1]), ...SCRIPTS.map(l => fcMatch(`sans-serif:lang=${l}`)?.[1]), ...fallback.map(f => f[1])];
+    fcMatch("sans-serif"), ...fallback, ...SCRIPTS.map(l => fcMatch(`sans-serif:lang=${l}`)),
+  ].filter(f => f && fs.existsSync(f[1]));
   let total = 0;
-  const files = [...new Set(all.filter(f => f && fs.existsSync(f)))].filter(f => {
-    const size = fs.statSync(f).size;
+  const seen = new Set(), picked = all.filter(([, file]) => {
+    if (seen.has(file)) return false;
+    seen.add(file);
+    const size = fs.statSync(file).size;
     if (total + size > FONT_BUDGET) return false;
     total += size; return true;
   });
-  const css = [...new Set(named.filter(f => files.includes(f[1])).map(f => f[0]))].map(n => `"${n}"`).concat("sans-serif").join(", ");
-  const got = { files, css };
+  const css = [...new Set(picked.map(f => f[0]))].map(n => `'${n.replace(/'/g, "")}'`).concat("sans-serif").join(", ");
+  const got = { files: picked.map(f => f[1]), css };
   fontCache.set(family, got);
   return got;
 }
@@ -155,19 +157,35 @@ function mermaid(job) {
   tmp ??= fs.mkdtempSync(path.join(os.tmpdir(), "herdr-md-"));
   const cfg = path.join(tmp, "mermaid.json");
   fs.writeFileSync(cfg, JSON.stringify(config));
-  runMerman(["render", "-", "-q", "-f", "svg", "--svg-pipeline", "resvg-safe", "-b", "transparent", "-c", cfg, "-o", job.out,
+  const part = `${job.out}.${process.pid}.part.svg`;   // merman picks the format by extension
+  runMerman(["render", "-", "-q", "-f", "svg", "--svg-pipeline", "resvg-safe", "-b", "transparent", "-c", cfg, "-o", part,
     // Gantt's "today" line uses the real date, as Mermaid in a browser does.
     "--system-clock", "--system-timezone",
     ...(f.files.length ? ["--font-system", "off", ...f.files.flatMap(x => ["--font-file", x])] : [])], job.src);
-  let svg = fs.readFileSync(job.out, "utf8");
+  let svg = fs.readFileSync(part, "utf8");
+  fs.rmSync(part, { force: true });
   const vb = svg.match(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/);
   if (!vb) throw new Error("merman-cli wrote an SVG without a viewBox");
   const w = +vb[1], h = +vb[2], k = Math.min(scale / 2, SVG_MAX / Math.max(w, h));
   // merman sizes the root to its container (width="100%"); an image needs pixels.
   svg = svg.replace(/<svg\b[^>]*>/, tag => tag.replace(/\s(width|height)="[^"]*"/g, "")
-    .replace("<svg", `<svg width="${Math.round(w * k)}" height="${Math.round(h * k)}"`));
-  fs.writeFileSync(job.out, svg);
+    .replace("<svg", `<svg width="${Math.round(w * k)}" height="${Math.round(h * k)}"`))
+    // Draw with the fonts merman measured with, whatever family the diagram asked for.
+    .replace(/font-family:(?:&quot;|&#39;|[^;"}<])*/g, `font-family:${f.css}`)
+    .replace(/font-family="[^"]*"/g, `font-family="${f.css}"`);
+  writeAtomic(job.out, svg);
   return { w: Math.round(w), h: Math.round(h) };
+}
+// Another viewer may render the same figure at once: never let it read a half-written file.
+function writeAtomic(file, text) {
+  const part = `${file}.${process.pid}.part`;
+  fs.writeFileSync(part, text);
+  fs.renameSync(part, file);
+}
+let mermanVersion;
+function mermanStamp() {
+  mermanVersion ??= runMerman(["--version"], "").stdout.trim().split("\n")[0];
+  return mermanVersion;
 }
 function runMerman(args, src) {
   const r = spawnSync(mermanCli(), args, { input: src, encoding: "utf8", timeout: 30000, maxBuffer: 256 << 20 });
@@ -178,9 +196,14 @@ function runMerman(args, src) {
 
 for (const job of jobs) {
   try {
-    if (fs.existsSync(job.out) && fs.existsSync(job.out + ".json")) { results.push({ out: job.out, ...JSON.parse(fs.readFileSync(job.out + ".json", "utf8")) }); continue; }
+    // A diagram is redone when merman-cli changes version (an upgrade may fix its layout).
+    const stamp = job.kind === "mermaid" ? mermanStamp() : undefined;
+    if (fs.existsSync(job.out) && fs.existsSync(job.out + ".json")) {
+      const meta = JSON.parse(fs.readFileSync(job.out + ".json", "utf8"));
+      if (meta.v === stamp) { results.push({ out: job.out, w: meta.w, h: meta.h }); continue; }
+    }
     const size = job.kind === "math" ? await math(job) : await mermaid(job);
-    fs.writeFileSync(job.out + ".json", JSON.stringify(size));
+    writeAtomic(job.out + ".json", JSON.stringify({ ...size, v: stamp }));
     results.push({ out: job.out, ...size });
   } catch (e) {
     results.push({ out: job.out, error: String(e.message || e).split("\n")[0].slice(0, 200) });

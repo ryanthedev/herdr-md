@@ -48,9 +48,9 @@ cp -R herdr-md/mods/herdr-md ~/.config/herdr-app/mods/
 ln -s ~/.config/herdr-app/mods/herdr-md/mdh ~/.local/bin/mdh   # the CLI for agents
 ```
 
-**Needs:** Herdr desktop app. For math and Mermaid, Node.js with npm (the mod
-runs `npm install` in its `render/` folder the first time it meets a formula or
-diagram) and, for Mermaid only,
+**Needs:** Herdr desktop app. For math and Mermaid, Node.js, plus npm for math
+(the mod runs `npm install` in its `render/` folder the first time it meets a
+formula) and, for Mermaid only,
 [merman-cli](https://github.com/Latias94/merman), a native Mermaid renderer
 (`cargo install merman-cli`, or a prebuilt binary from its releases; set
 `MERMAN_CLI` if it isn't on `PATH`, `~/.cargo/bin` or Homebrew's bin). Without

@@ -918,22 +918,23 @@ export default class Md extends View {
     for (const [tok, key] of waiting) tok.fig = key;
   }
 
-  // Run the batch renderer, installing its npm package (MathJax) on first use.
-  // Mermaid needs merman-cli on the machine; nothing is downloaded for it.
+  // Run the batch renderer, installing its npm package (MathJax) when math first
+  // needs it. Mermaid needs merman-cli on the machine; nothing is downloaded for it.
   async runRenderer(jobs) {
     const dir = `${appHome()}/mods/${MOD}/render`;
-    // One promise, so figures and inline formulas met together share one npm install.
-    this.deps ??= (async () => {
-      const has = await exec("test", ["-d", `${dir}/node_modules/mathjax-full`]);
-      if (has.code !== 0) {
+    // An install from before merman-cli: drop mermaid-cli and Chrome's tooling (~400 MB).
+    this.pruned ??= exec("test", ["-d", `${dir}/node_modules/puppeteer`])
+      .then(r => r.code === 0 && exec("sh", ["-c", 'cd "$1" && npm prune --no-audit --no-fund --silent', "prune", dir])).catch(() => {});
+    if (jobs.some(j => j.kind === "math")) {
+      // One promise, so figures and inline formulas met together share one npm install.
+      this.deps ??= (async () => {
+        await this.pruned;
+        if ((await exec("test", ["-d", `${dir}/node_modules/mathjax-full`])).code === 0) return;
         const i = await exec("sh", ["-c", 'cd "$1" && npm install --no-audit --no-fund --silent', "install", dir]);
         if (i.code !== 0) throw new Error(`npm install failed (Node.js and npm are needed): ${(i.stderr || "").slice(0, 160)}`);
-      } else if ((await exec("test", ["-d", `${dir}/node_modules/puppeteer`])).code === 0) {
-        // An install from before merman-cli: drop mermaid-cli and Chrome's tooling (~400 MB).
-        await exec("sh", ["-c", 'cd "$1" && npm prune --no-audit --no-fund --silent', "prune", dir]);
-      }
-    })();
-    try { await this.deps; } catch (e) { this.deps = null; throw e; }
+      })();
+      try { await this.deps; } catch (e) { this.deps = null; throw e; }
+    }
     // Through a file: Herdr's exec() won't start a program given an argument of about 1 KB or more.
     const file = `${appHome()}/${CACHE}/jobs-${Date.now()}-${++jobSeq}.json`;
     await exec("mkdir", ["-p", `${appHome()}/${CACHE}`]);
