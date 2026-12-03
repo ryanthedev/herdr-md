@@ -15,7 +15,7 @@
 // videos are copied here (base64 over exec) because the app only draws local files.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input } from "gpui-base";
-import { props, readTextFile, watchFolder, exec, theme, settings, home, appHome, nextCommand, panes, spaces, focused, run, shared } from "herdr";
+import { props, readTextFile, writeTextFile, watchFolder, exec, theme, settings, home, appHome, nextCommand, panes, spaces, focused, run, shared } from "herdr";
 import { marked, splitChunks, capSource, refDefs, lexChunk, blocks, LEX_MAX } from "./lex.js";
 import { inlineMath, splitInline, texToUnicode } from "./tex.js";
 import { hash as bhash, diffBlocks, slug, labelOf, inlineRoles, footnoteBackId, alertOf, ALERTS, nextNumberMode, ordinals, gutterLabel, nextLook, nextMotion, parseCursorPref, cursorParts, LOOK_NAMES } from "./doc.js";
@@ -96,6 +96,7 @@ const MODIFIER_KEYS = ["shift", "control", "alt", "platform", "function", "capsl
 // The app only loads images from its own folder, so local images are copied
 // here first. Hidden folder: saving into it doesn't hot-reload the mod.
 const CACHE = `mods/${MOD}/.cache`;
+let jobSeq = 0;
 const REMOTE_POLL = 1500;   // ms between stats of a remote file
 const REMOTE_HOME = {};   // machine -> promise of its $HOME
 const REMOTE_IMG_MAX = 20 << 20, REMOTE_VIDEO_MAX = 32 << 20;
@@ -929,7 +930,12 @@ export default class Md extends View {
       }
     })();
     try { await this.deps; } catch (e) { this.deps = null; throw e; }
-    return exec("node", [`${dir}/render.mjs`, jobs]);
+    // Through a file: Herdr's exec() won't start a program given an argument of about 1 KB or more.
+    const file = `${appHome()}/${CACHE}/jobs-${Date.now()}-${++jobSeq}.json`;
+    await exec("mkdir", ["-p", `${appHome()}/${CACHE}`]);
+    await writeTextFile(file, jobs, null);
+    try { return await exec("node", [`${dir}/render.mjs`, file]); }
+    finally { exec("rm", ["-f", file]).catch(() => {}); }
   }
 
   figure(tok, id, t) {
