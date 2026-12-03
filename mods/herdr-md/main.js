@@ -96,7 +96,7 @@ const MODIFIER_KEYS = ["shift", "control", "alt", "platform", "function", "capsl
 // The app only loads images from its own folder, so local images are copied
 // here first. Hidden folder: saving into it doesn't hot-reload the mod.
 const CACHE = `mods/${MOD}/.cache`;
-let jobSeq = 0;
+let jobSeq = 0, swept;
 const REMOTE_POLL = 1500;   // ms between stats of a remote file
 const REMOTE_HOME = {};   // machine -> promise of its $HOME
 const REMOTE_IMG_MAX = 20 << 20, REMOTE_VIDEO_MAX = 32 << 20;
@@ -933,6 +933,8 @@ export default class Md extends View {
     // Through a file: Herdr's exec() won't start a program given an argument of about 1 KB or more.
     const file = `${appHome()}/${CACHE}/jobs-${Date.now()}-${++jobSeq}.json`;
     await exec("mkdir", ["-p", `${appHome()}/${CACHE}`]);
+    // Once per load: a crash or forced quit mid-render skips the rm below.
+    swept ??= exec("find", [`${appHome()}/${CACHE}`, "-maxdepth", "1", "-name", "jobs-*.json", "-mmin", "+1", "-delete"]).catch(() => {});
     await writeTextFile(file, jobs, null);
     try { return await exec("node", [`${dir}/render.mjs`, file]); }
     finally { exec("rm", ["-f", file]).catch(() => {}); }
