@@ -21,7 +21,7 @@ on the person's PATH, since opening files and every agent feature go through it:
 - Lists: bullets `•` / numbers in `accent`; tasks `✓` (`ansi2`, text dimmed) / `○`.
 - Blockquotes: 3px `ansi5` left bar, `muted` text.
 - Local images at natural size, fitted to the column, at most 560px tall, with the alt text as a caption. Remote images: a placeholder (never fetched).
-- `$$…$$` display math: a MathJax SVG in `foreground`, centered. Inline `$…$`: Unicode in italics. ` ```mermaid `: a PNG on a `surface` card in theme colors.
+- `$$…$$` display math: a MathJax SVG in `foreground`, centered. Inline `$…$`: Unicode in italics. ` ```mermaid `: an SVG on a `surface` card in theme colors.
 - Agent highlights: the covered blocks get a 12%-alpha tint in the highlight color (no left bar), and a note card under the last block (bordered in that color, `✦ Claude` label, markdown body; numbered when there are several).
 - The cursor block: a layer drawn behind the block (so it never shifts the text): `hover` background, no left bar (nothing that highlights a block draws one). `C` cycles the look (highlight, a tinted `accent` pill behind the number, lift: `raised` background with `shadow_md`, pill + highlight); `B` cycles the motion (blink the number by default; steady; pulse the number, highlight or both; grow the highlight 3px a side, alone or with a pulse; blink the highlight or both). The choice is saved in `~/.cache/herdr-md/cursor.json`. With numbers off, the pill look falls back to lift. Visual selection: `selection` background. A sent selection: `ansi4` tint.
 - A 6px scrollbar thumb on the right; a bottom-left status (`VISUAL` badge, pending keys, brief messages like "copied").
@@ -40,7 +40,7 @@ on the person's PATH, since opening files and every agent feature go through it:
 - `mods/herdr-md/main.js`: one `View`. Parses with vendored `marked` (`marked.js`) plus a block extension for `$$…$$`; top-level tokens (lists split into one block per item) become rows, each measured with `on_size_change` to place the viewport.
 - `tex.js`: inline TeX → Unicode (Greek, operators, super/subscripts, `\frac`, accents) and the inline `$…$` rule (no space inside the dollars, no digit after, so prices stay text).
 - Paragraph and cell text: `TextView.markdown` (inherits size and font, ignores parent color). Headings are plain text so they can be colored.
-- `render/render.mjs`: MathJax (`mathjax-full`, liteAdaptor, SVG output, `currentColor` → theme foreground) and [merman-cli](https://github.com/Latias94/merman) for Mermaid: PNG at 2× with transparent background and theme variables, font files passed in (the viewer's family, then sans and per-script fallbacks).
+- `render/render.mjs`: MathJax (`mathjax-full`, liteAdaptor, SVG output, `currentColor` → theme foreground) and [merman-cli](https://github.com/Latias94/merman) for Mermaid: SVG (`--svg-pipeline resvg-safe`, for GPUI's resvg) with transparent background and theme variables. merman measures labels with font files passed in (the viewer's family, then sans and per-script fallbacks), and the SVG names the same families.
 - `mdh` (Python 3): `open`, `hl`, `focus`, `clear`, `show`, `sel`.
 - `herdr` APIs: `props`, `readTextFile`, `watchFolder`, `exec`, `theme`, `settings`, `home`, `nextCommand`, `panes`. Programs: `node`, `npm`, `cp`, `mkdir`, `sips`, `pbcopy`.
 
@@ -54,7 +54,7 @@ on the person's PATH, since opening files and every agent feature go through it:
 - Don't name a method `render` for anything but the view, and don't store search text in a token's `text` field (it corrupts the TeX and code copy).
 - Animate the cursor with `.loop`, never a timer. The loop clock is shared by every view, so a freshly drawn cursor joins mid-cycle and can land unlit: keep it still while it moves and start the motion after ~700ms at rest. Opacity is clamped, so `from: 5, to: -4`, linear, makes a hard blink.
 - `.loop("width" | "height" | "left" | "top")` takes zoomed pixels (as `on_size_change` reports them), unlike `w()`/`top()`.
-- merman-cli's own system-font lookup refuses most fonts, and it takes at most 64 MiB of font files: emoji don't fit, so they render as boxes.
+- merman-cli's own system-font lookup refuses most fonts, and it takes at most 64 MiB of font files. A font built into Herdr (JetBrains Mono, Geist) isn't a system file, so diagrams fall back to a system sans.
 
 ## Done when
 

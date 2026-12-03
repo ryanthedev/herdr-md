@@ -25,7 +25,7 @@ import { VIDEO_FPS, stopped, command, tick } from "./video.js";
 import { machineCandidates, STAT_SH, parseStats, CHUNK, CHUNK_SH, slices } from "./remote.js";
 
 // Figures (display math, Mermaid) are rendered by render/render.mjs into
-// .cache/r/<hash>.{svg,png}; the hash covers the source and the colors used.
+// .cache/r/<hash>.svg; the hash covers the source and the colors used.
 const MOD = "herdr-md";
 const FIG = `mods/${MOD}/.cache/r`;
 function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); }
@@ -901,7 +901,7 @@ export default class Md extends View {
       else waiting.push([tok, key]);
       if (this.figs[key]?.path || this.figs[key]?.error || this.figs[key]?.pending) return;
       this.figs[key] = { pending: true };
-      jobs.push({ kind: isMath(tok) ? "math" : "mermaid", src: tok.text, out: `${root}/${key}.${isMath(tok) ? "svg" : "png"}`, color: t.foreground, exPx: MATH_EX, font,
+      jobs.push({ kind: isMath(tok) ? "math" : "mermaid", src: tok.text, out: `${root}/${key}.svg`, color: t.foreground, exPx: MATH_EX, font,
         colors: { fg: t.foreground, surface: t.surface, raised: t.raised, bg: t.background, blue: t.ansi4, purple: t.ansi5, dim: t.dim } });
     });
     if (!jobs.length) { for (const [tok, key] of waiting) tok.fig = key; return; }
@@ -1369,16 +1369,16 @@ export default class Md extends View {
     return true;
   }
 
-  // The 4x PNG loads invisibly first (image() shows nothing while it decodes),
+  // The 4x SVG loads invisibly first (image() shows nothing while it decodes),
   // then replaces the 2x one in place.
   hiRes(tok, cx) {
-    const t = theme(), root = `${appHome()}/${FIG}`, out = `${root}/${tok.fig}@4.png`, z = this.zoom;
+    const t = theme(), root = `${appHome()}/${FIG}`, out = `${root}/${tok.fig}@4.svg`, z = this.zoom;
     cx.spawn(async cx => {
       const r = await this.runRenderer([{ kind: "mermaid", scale: 4, src: tok.text, out, font: settings().font_family || "sans-serif",
         colors: { fg: t.foreground, surface: t.surface, raised: t.raised, bg: t.background, blue: t.ansi4, purple: t.ansi5, dim: t.dim } }]);
       let res = null; try { res = JSON.parse(r.stdout)[0]; } catch {}
       if (this.zoom !== z || !res || res.error) return;
-      z.hi = `${FIG}/${tok.fig}@4.png`; cx.notify();
+      z.hi = `${FIG}/${tok.fig}@4.svg`; cx.notify();
       cx.timer.after(600, cx => { if (this.zoom === z) { z.show = z.hi; z.hi = null; cx.notify(); } });
     });
   }
@@ -1631,8 +1631,7 @@ export default class Md extends View {
         const root = `${appHome()}/${FIG}`; let found = false;
         for (const b of pv.blocks) {
           if (!b.fig || this.figs[b.fig]?.path) continue;
-          const ext = isMath(b) ? "svg" : "png";
-          try { const m = JSON.parse(await readTextFile(`${root}/${b.fig}.${ext}.json`) ?? "null"); if (m?.w) { this.figs[b.fig] = { path: `${FIG}/${b.fig}.${ext}`, w: m.w, h: m.h }; found = true; } } catch {}
+          try { const m = JSON.parse(await readTextFile(`${root}/${b.fig}.svg.json`) ?? "null"); if (m?.w) { this.figs[b.fig] = { path: `${FIG}/${b.fig}.svg`, w: m.w, h: m.h }; found = true; } } catch {}
         }
         if (found && this.pv === pv) cx.notify();
       });
