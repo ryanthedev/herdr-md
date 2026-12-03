@@ -20,12 +20,13 @@ import { marked, splitChunks, capSource, refDefs, lexChunk, blocks, LEX_MAX } fr
 import { inlineMath, splitInline, texToUnicode } from "./tex.js";
 import { hash as bhash, diffBlocks, slug, labelOf, inlineRoles, footnoteBackId, alertOf, ALERTS, nextNumberMode, ordinals, gutterLabel, nextLook, nextMotion, parseCursorPref, cursorParts, LOOK_NAMES } from "./doc.js";
 import { cacheFlow } from "./flow-cache.js";
+import { EX_EM, STRUT, macros, texLine, ratexResults, viewBox, displayMath, inlineMath as inlineMathSvg, fontCss, mermaidConfig, mermaidSvg } from "./figure.js";
 import { listFiles, parseRecent, pushRecent, rank, runs, previewSource, parseConfig, layoutOf, sizeOf, within, shape, shorten } from "./picker.js";
 import { VIDEO_FPS, stopped, command, tick } from "./video.js";
 import { machineCandidates, STAT_SH, parseStats, CHUNK, CHUNK_SH, slices } from "./remote.js";
 
-// Figures (display math, Mermaid) are rendered by render/render.mjs into
-// .cache/r/<hash>.svg; the hash covers the source and the colors used.
+// Figures (math, Mermaid) are rendered by renderJobs below into .cache/r/<hash>.svg;
+// the hash covers the source and the colors used.
 const MOD = "herdr-md";
 const FIG = `mods/${MOD}/.cache/r`;
 function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); }
@@ -35,7 +36,7 @@ const isMath = tok => tok.type === "math" || (tok.type === "code" && /^(math|lat
 // Body text in the person's terminal font (BerkeleyMono), falling back to Geist.
 const BODY = () => settings().font_family || "Geist";
 const SIZE = { body: 15, h1: 34, h2: 26, h3: 21, h4: 18, h5: 16, h6: 15 };
-// MathJax lays math out in ex, at half an em: this sets display math to the body text size.
+// Math is sized in px per ex, MathJax's unit (figure.js converts): this sets display math to the body text size.
 const MATH_EX = SIZE.body / 2;
 const MAX_W = 960, PAD = 64, TOP = 28;
 // The height assumed for a row not yet measured; a spacer() takes it too, so positions agree.
@@ -65,6 +66,185 @@ const HELP = [[
 // .cache/v/<hash>/, played by a nested view that swaps frames on a timer.
 // Capped at the first VIDEO_MAX seconds, VIDEO_FPS frames a second, VIDEO_W px wide.
 const isVideo = href => /\.(mp4|mov|m4v|webm)$/i.test(href.split(/[?#]/)[0]);
+// ---- figures: TeX through RaTeX's render-svg, Mermaid through merman-cli ----
+// Both are native programs; files carry what they read, as exec() has no stdin and won't
+// start a program given an argument of about 1 KB or more.
+// Bump when this file or figure.js changes how figures look; a new merman-cli also redoes diagrams.
+const RENDERER = "svg-2";
+const NEEDS = {
+  "render-svg": ["RATEX_SVG", "Math needs RaTeX: cargo install ratex-svg --features 'cli embed-fonts', or a release from github.com/erweixin/RaTeX (or set RATEX_SVG)"],
+  "merman-cli": ["MERMAN_CLI", "Mermaid needs merman-cli: cargo install merman-cli, or a release from github.com/Latias94/merman (or set MERMAN_CLI)"],
+};
+const tools = {};
+// cargo's bin first: render-svg is a generic name. Retried after a failure, so an install takes effect.
+function tool(name) {
+  const [env, hint] = NEEDS[name];
+  return tools[name] ??= exec("sh", ["-c", `for c in "$${env}" "$HOME/.cargo/bin/${name}" "$(command -v ${name})" /opt/homebrew/bin/${name} /usr/local/bin/${name}; do [ -n "$c" ] && [ -x "$c" ] && { echo "$c"; exit 0; }; done; exit 1`])
+    .then(r => { const p = r.stdout.trim(); if (r.code !== 0 || !p) throw new Error(hint); return p; })
+    .catch(e => { tools[name] = null; throw e; });
+}
+let mermanVersion;
+const stampOf = async kind => kind === "math" ? `${RENDERER} ratex`
+  : `${RENDERER} ${await (mermanVersion ??= tool("merman-cli").then(c => exec(c, ["--version"])).then(r => r.stdout.trim().split("\n")[0]).catch(e => { mermanVersion = null; throw e; }))}`;
+
+// writeTextFile only creates or replaces a file whose text it was shown: clear it first.
+// Another viewer may write the same figure at once; its copy is as good.
+async function put(path, text) {
+  await exec("rm", ["-f", path]);
+  try { await writeTextFile(path, text, null); }
+  catch (e) { if ((await exec("test", ["-f", path])).code !== 0) throw e; }
+}
+let tmpSeq = 0, swept;
+const tmpFile = ext => `${appHome()}/${CACHE}/tmp/${Date.now()}-${++tmpSeq}.${ext}`;
+
+// merman measures labels with font files passed in (its own system-font lookup refuses
+// most fonts, and it takes 64 MiB of them at most): the viewer's family, then sans and
+// per-script fallbacks. The SVG names the same families, so Herdr draws what merman
+// measured; glyphs neither has fall back to the system's fonts when drawn.
+const FONT_BUDGET = 64 << 20;
+const SCRIPTS = ["zh-cn", "ko", "ar", "he"];
+// Arial Unicode covers CJK, kana, Hangul, Arabic and Hebrew.
+const MAC_FALLBACK = [["Helvetica", "/System/Library/Fonts/Helvetica.ttc"], ["Arial Unicode MS", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"]];
+const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+// [family, file]. fc-match always answers with something: with `want`, only that family counts.
+async function fcMatch(pattern, want) {
+  const r = await exec("fc-match", ["-f", "%{family}\n%{file}", pattern]).catch(() => null);
+  const [names = "", file] = r?.code === 0 ? r.stdout.split("\n") : [];
+  if (!file || (want && !names.split(",").some(n => norm(n) === norm(want)))) return null;
+  return [want || names.split(",")[0], file];
+}
+let macFiles;
+async function macFont(family) {
+  macFiles ??= exec("find", [`${home()}/Library/Fonts`, "/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "-maxdepth", "1", "-type", "f"])
+    .then(r => r.stdout.split("\n").filter(f => /\.(ttf|otf|ttc)$/i.test(f))).catch(() => []);
+  const want = norm(family), base = f => norm(f.split("/").pop().replace(/\.\w+$/, ""));
+  // The upright face: "Family.ttf" or "Family-Regular.ttf" over bold and italic.
+  const rank = f => { const rest = base(f).slice(want.length); return rest === "" || rest === "regular" ? 0 : rest.length; };
+  return (await macFiles).filter(f => base(f).startsWith(want)).sort((a, b) => rank(a) - rank(b))[0] || null;
+}
+const fontSets = new Map();
+// { files, css }: the font files for merman and the CSS family list naming them.
+// Platform fallbacks go before per-script ones, which only fill what budget is left.
+function fonts(font) {
+  const family = (font || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
+  if (!fontSets.has(family)) fontSets.set(family, (async () => {
+    const mac = (await exec("uname", ["-s"]).catch(() => null))?.stdout.trim() === "Darwin";
+    const own = family && (await fcMatch(family, family) || (mac && await macFont(family) ? [family, await macFont(family)] : null));
+    const all = [own, await fcMatch("sans-serif"), ...(mac ? MAC_FALLBACK : []), ...await Promise.all(SCRIPTS.map(l => fcMatch(`sans-serif:lang=${l}`)))].filter(Boolean);
+    const files = [...new Set(all.map(f => f[1]))];
+    const sizes = new Map(files.length ? (await exec("wc", ["-c", ...files]).catch(() => ({ stdout: "" }))).stdout.split("\n")
+      .map(l => /^\s*(\d+)\s+(.+)$/.exec(l)).filter(m => m && m[2] !== "total").map(m => [m[2], +m[1]]) : []);
+    let total = 0;
+    const seen = new Set(), picked = all.filter(([, file]) => {
+      if (seen.has(file) || !sizes.has(file)) return false;   // a duplicate, or not there
+      seen.add(file);
+      if (total + sizes.get(file) > FONT_BUDGET) return false;
+      total += sizes.get(file); return true;
+    });
+    return { files: picked.map(f => f[1]), css: fontCss(picked) };
+  })().catch(e => { fontSets.delete(family); throw e; }));
+  return fontSets.get(family);
+}
+
+async function mermaidJob(job) {
+  const [cli, f] = await Promise.all([tool("merman-cli"), fonts(job.font)]);
+  const cfg = tmpFile("json"), src = tmpFile("mmd");
+  try {
+    await put(cfg, JSON.stringify(mermaidConfig(job.colors || {}, f.css)));
+    await put(src, job.src);
+    const r = await exec(cli, ["render", src, "-q", "-f", "svg", "--svg-pipeline", "resvg-safe", "-b", "transparent", "-c", cfg, "-o", "-",
+      // Gantt's "today" line uses the real date, as Mermaid in a browser does.
+      "--system-clock", "--system-timezone",
+      ...(f.files.length ? ["--font-system", "off", ...f.files.flatMap(x => ["--font-file", x])] : [])]);
+    if (r.code !== 0 || !r.stdout) throw new Error((r.stderr || `merman-cli exited ${r.code}`).trim().split("\n")[0]);
+    const { svg, w, h } = mermaidSvg(r.stdout, f.css, job.scale);
+    await put(job.out, svg);
+    return { w, h };
+  } finally { exec("rm", ["-f", cfg, src]).catch(() => {}); }
+}
+
+// render-svg takes one colour and one style per run; output stops at 8 MiB, and an
+// inline formula's SVG comes twice (see STRUT), so a run takes this many formulas at most.
+const TEX_RUN = 100;
+const hex6 = c => /^#[0-9a-f]{8}$/i.test(c || "") ? c.slice(0, 7) : c || "#c0caf5";
+async function mathRun(jobs, color, inline) {
+  const bin = await tool("render-svg"), file = tmpFile("tex");
+  const lines = [STRUT, ...jobs.map(j => j.line), ...(inline ? jobs.map(j => `${STRUT} ${j.line}`) : [])];
+  try {
+    await put(file, lines.join("\n") + "\n");
+    const r = await exec(bin, ["--input", file, "--stdout", "--padding", "0", "--color", color, ...(inline ? ["--inline"] : [])], { timeout: 120000 });
+    const res = ratexResults(r.stdout, r.stderr, lines.length), strut = res[0].svg && viewBox(res[0].svg);
+    if (!strut) throw new Error((r.stderr || `render-svg exited ${r.code}`).trim().split("\n").pop());
+    const units = strut[3] / 50;
+    return Promise.all(jobs.map(async (j, k) => {
+      const one = res[1 + k];
+      if (!one.svg) return { error: `TeX error: ${one.error}` };
+      const emPx = (j.exPx || (inline ? 7.5 : 9.5)) / EX_EM;
+      const lifted = inline && res[1 + jobs.length + k].svg;
+      const out = inline ? inlineMathSvg(one.svg, units, emPx, lifted ? viewBox(lifted)[3] - strut[3] : 0, j.center ?? (j.exPx || 7.5) * 0.66)
+        : displayMath(one.svg, units, emPx);
+      await put(j.out, out.svg);
+      return { w: out.w, h: out.h };
+    }));
+  } finally { exec("rm", ["-f", file]).catch(() => {}); }
+}
+
+// jobs: [{ kind: "math" | "mermaid", src, out, color?, colors?, font?, exPx?, inline?, scale? }]
+// -> [{ out, w, h } | { out, error }], in order. An output is reused while its `out.json`
+// sidecar ({ w, h, v }) says it came from this renderer.
+async function renderJobs(jobs) {
+  await exec("mkdir", ["-p", `${appHome()}/${FIG}`, `${appHome()}/${CACHE}/tmp`]);
+  // Once per load: a crash mid-render skips a run's own clean-up.
+  swept ??= exec("find", [`${appHome()}/${CACHE}/tmp`, "-type", "f", "-mmin", "+5", "-delete"]).catch(() => {});
+  // Installs from before this kept a Node renderer and its npm packages there. Safe to
+  // drop once those installs are gone.
+  renderJobs.oldNode ??= exec("rm", ["-rf", `${appHome()}/mods/${MOD}/render`]).catch(() => {});
+  // A formula may use macros an earlier one in the batch defined, as it could with MathJax.
+  const known = [];
+  const prepared = jobs.map(j => {
+    if (j.kind !== "math") return j;
+    const [line, error] = texLine(j.src);
+    if (error) return { ...j, error };
+    const m = macros(line), full = known.join("") + m.line;
+    known.push(...m.defs);
+    return { ...j, line: full };
+  });
+  const results = await Promise.all(prepared.map(async j => {
+    if (j.error) return { error: j.error };
+    try {
+      const v = await stampOf(j.kind), meta = JSON.parse(await readTextFile(`${j.out}.json`) || "null");
+      if (meta?.v === v) return { w: meta.w, h: meta.h };
+      return { todo: true, v };
+    } catch (e) { return { error: String(e.message || e) }; }
+  }));
+  const math = new Map();
+  prepared.forEach((j, k) => {
+    if (!results[k].todo || j.kind !== "math") return;
+    const key = `${hex6(j.color)} ${Boolean(j.inline)}`;
+    math.set(key, [...(math.get(key) || []), k]);
+  });
+  const done = async (k, size) => {
+    const { v } = results[k];
+    results[k] = size;
+    if (!size.error) await put(`${prepared[k].out}.json`, JSON.stringify({ ...size, v }));
+  };
+  for (const [key, ks] of math) {
+    const [color, inline] = key.split(" ");
+    for (let i = 0; i < ks.length; i += TEX_RUN) {
+      const run = ks.slice(i, i + TEX_RUN);
+      let sizes;
+      try { sizes = await mathRun(run.map(k => prepared[k]), color, inline === "true"); }
+      catch (e) { sizes = run.map(() => ({ error: String(e.message || e) })); }
+      for (const [n, k] of run.entries()) await done(k, sizes[n]);
+    }
+  }
+  for (const [k, j] of prepared.entries()) {
+    if (!results[k].todo) continue;
+    try { await done(k, await mermaidJob(j)); } catch (e) { results[k] = { error: String(e.message || e) }; }
+  }
+  return results.map((r, k) => r.error ? { out: jobs[k].out, error: r.error.split("\n")[0].slice(0, 200) } : { out: jobs[k].out, w: r.w, h: r.h });
+}
+
 const VIDEO_MAX = 20, VIDEO_W = 720;
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -94,10 +274,9 @@ class Video extends View {
 
 const MODIFIER_KEYS = ["shift", "control", "alt", "platform", "function", "capslock"];
 // The app only loads images from its own folder, so local images are copied
-// here first; renderer jobs files pass through it too. Hidden folder: saving
+// here first; renderer input files pass through it too. Hidden folder: saving
 // into it doesn't hot-reload the mod.
 const CACHE = `mods/${MOD}/.cache`;
-let jobSeq = 0, swept;   // jobs file names; the once-per-load sweep of stale ones
 const REMOTE_POLL = 1500;   // ms between stats of a remote file
 const REMOTE_HOME = {};   // machine -> promise of its $HOME
 const REMOTE_IMG_MAX = 20 << 20, REMOTE_VIDEO_MAX = 32 << 20;
@@ -906,45 +1085,12 @@ export default class Md extends View {
     });
     if (!jobs.length) { for (const [tok, key] of waiting) tok.fig = key; return; }
     try {
-      await exec("mkdir", ["-p", root]);
-      const r = await this.runRenderer(jobs);
-      if (r.code !== 0 || !r.stdout) throw new Error((r.stderr || `renderer exited ${r.code}`).trim().split("\n").pop().slice(0, 200));
-      const out = JSON.parse(r.stdout);
-      for (const res of out) {
+      for (const res of await renderJobs(jobs)) {
         const key = res.out.split("/").pop().replace(/\.svg$/, "");
         this.figs[key] = res.error ? { error: res.error } : { path: `${FIG}/${key}.svg`, w: res.w, h: res.h };
       }
     } catch (e) { for (const j of jobs) this.figs[j.out.split("/").pop().replace(/\.\w+$/, "")] = { error: String(e) }; }
     for (const [tok, key] of waiting) tok.fig = key;
-  }
-
-  // Run the batch renderer, installing its npm package (MathJax) when math first
-  // needs it. Mermaid needs merman-cli on the machine; nothing is downloaded for it.
-  async runRenderer(jobs) {
-    const dir = `${appHome()}/mods/${MOD}/render`;
-    // An install from before merman-cli: drop mermaid-cli and Chrome's tooling (~400 MB).
-    // Safe to delete once installs from before it are gone.
-    this.pruned ??= exec("test", ["-d", `${dir}/node_modules/puppeteer`])
-      .then(r => r.code === 0 && exec("sh", ["-c", 'cd "$1" && npm prune --no-audit --no-fund --silent', "prune", dir])).catch(() => {});
-    if (jobs.some(j => j.kind === "math")) {
-      // One promise, so figures and inline formulas met together share one npm install.
-      this.deps ??= (async () => {
-        await this.pruned;
-        if ((await exec("test", ["-d", `${dir}/node_modules/mathjax-full`])).code === 0) return;
-        const i = await exec("sh", ["-c", 'cd "$1" && npm install --no-audit --no-fund --silent', "install", dir]);
-        if (i.code !== 0) throw new Error(`npm install failed (Node.js and npm are needed): ${(i.stderr || "").slice(0, 160)}`);
-      })();
-      try { await this.deps; } catch (e) { this.deps = null; throw e; }
-    }
-    // Through a file: Herdr's exec() won't start a program given an argument of about 1 KB or more.
-    const file = `${appHome()}/${CACHE}/jobs-${Date.now()}-${++jobSeq}.json`;
-    await exec("mkdir", ["-p", `${appHome()}/${CACHE}`]);
-    // Once per load: a crash mid-render skips the rm below. A minute is safe, as
-    // render.mjs reads its jobs file at start.
-    swept ??= exec("find", [`${appHome()}/${CACHE}`, "-maxdepth", "1", "-name", "jobs-*.json", "-mmin", "+1", "-delete"]).catch(() => {});
-    await writeTextFile(file, JSON.stringify(jobs), null);   // null: a new file
-    try { return await exec("node", [`${dir}/render.mjs`, file]); }
-    finally { exec("rm", ["-f", file]).catch(() => {}); }
   }
 
   figure(tok, id, t) {
@@ -1060,7 +1206,7 @@ export default class Md extends View {
     if (f) return f.path ? f : null;
     this.figs[key] = { pending: true };
     this.inlineJobs.push({ kind: "math", inline: true, src: tex, out: `${appHome()}/${FIG}/${key}.svg`, color: theme().foreground, exPx: ex });
-    // One worker drains the queue, so a screenful of formulas is a few node runs, not one each.
+    // One worker drains the queue, so a screenful of formulas is a few render-svg runs, not one each.
     if (!this.inlineBusy && this.renderCx) {
       this.inlineBusy = true;
       this.renderCx.spawn(async cx => {
@@ -1070,10 +1216,7 @@ export default class Md extends View {
             const jobs = this.inlineJobs; this.inlineJobs = [];
             const keyOf = j => j.out.split("/").pop().replace(/\.svg$/, "");
             try {
-              await exec("mkdir", ["-p", `${appHome()}/${FIG}`]);
-              const r = await this.runRenderer(jobs);
-              if (r.code !== 0 || !r.stdout) throw new Error((r.stderr || `renderer exited ${r.code}`).trim().split("\n").pop());
-              for (const res of JSON.parse(r.stdout)) this.figs[keyOf(res)] = res.error ? { error: res.error } : { path: `${FIG}/${res.out.split("/").pop()}`, w: res.w, h: res.h };
+              for (const res of await renderJobs(jobs)) this.figs[keyOf(res)] = res.error ? { error: res.error } : { path: `${FIG}/${res.out.split("/").pop()}`, w: res.w, h: res.h };
             } catch (e) { for (const j of jobs) this.figs[keyOf(j)] = { error: String(e) }; }
             cx.notify();
           }
@@ -1376,9 +1519,9 @@ export default class Md extends View {
   hiRes(tok, cx) {
     const t = theme(), root = `${appHome()}/${FIG}`, out = `${root}/${tok.fig}@4.svg`, z = this.zoom;
     cx.spawn(async cx => {
-      const r = await this.runRenderer([{ kind: "mermaid", scale: 4, src: tok.text, out, font: settings().font_family || "sans-serif",
+      const r = await renderJobs([{ kind: "mermaid", scale: 4, src: tok.text, out, font: settings().font_family || "sans-serif",
         colors: { fg: t.foreground, surface: t.surface, raised: t.raised, bg: t.background, blue: t.ansi4, purple: t.ansi5, dim: t.dim } }]);
-      let res = null; try { res = JSON.parse(r.stdout)[0]; } catch {}
+      const res = r[0];
       if (this.zoom !== z || !res || res.error) return;
       z.hi = `${FIG}/${tok.fig}@4.svg`; cx.notify();
       cx.timer.after(600, cx => { if (this.zoom === z) { z.show = z.hi; z.hi = null; cx.notify(); } });

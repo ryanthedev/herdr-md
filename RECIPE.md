@@ -21,7 +21,7 @@ on the person's PATH, since opening files and every agent feature go through it:
 - Lists: bullets `•` / numbers in `accent`; tasks `✓` (`ansi2`, text dimmed) / `○`.
 - Blockquotes: 3px `ansi5` left bar, `muted` text.
 - Local images at natural size, fitted to the column, at most 560px tall, with the alt text as a caption. Remote images: a placeholder (never fetched).
-- `$$…$$` display math: a MathJax SVG in `foreground`, centered. Inline `$…$`: Unicode in italics. ` ```mermaid `: an SVG on a `surface` card in theme colors.
+- `$$…$$` display math: a RaTeX SVG in `foreground`, centered. Inline `$…$`: Unicode in italics. ` ```mermaid `: an SVG on a `surface` card in theme colors.
 - Agent highlights: the covered blocks get a 12%-alpha tint in the highlight color (no left bar), and a note card under the last block (bordered in that color, `✦ Claude` label, markdown body; numbered when there are several).
 - The cursor block: a layer drawn behind the block (so it never shifts the text): `hover` background, no left bar (nothing that highlights a block draws one). `C` cycles the look (highlight, a tinted `accent` pill behind the number, lift: `raised` background with `shadow_md`, pill + highlight); `B` cycles the motion (blink the number by default; steady; pulse the number, highlight or both; grow the highlight 3px a side, alone or with a pulse; blink the highlight or both). The choice is saved in `~/.cache/herdr-md/cursor.json`. With numbers off, the pill look falls back to lift. Visual selection: `selection` background. A sent selection: `ansi4` tint.
 - A 6px scrollbar thumb on the right; a bottom-left status (`VISUAL` badge, pending keys, brief messages like "copied").
@@ -33,16 +33,16 @@ on the person's PATH, since opening files and every agent feature go through it:
 - Highlights come from `~/.cache/herdr-md/<path-key>.json` (`{seq, focus, highlights: [{lines:[a,b]} | {text}, note?, color?]}`), written by the bundled `mdh` script and watched by the pane. A new `seq` glides to the focused highlight, unfolding sections that hide it.
 - Scrolling is the mod's own viewport: content is absolutely positioned at `top(-offset)` with `.transition("top", …)`: 320ms ease-in-out for jumps (highlights, search, headings, gg/G), 120ms for cursor steps, 60ms for wheel ticks, 200ms for half pages.
 - Keys (with `"focusable": true`): `j/k` (counts), `gg/G`, `ctrl-d/u/f/b`, `space`, `{ }`/`[ ]`, `zz`, `za/zc/zo/zM/zR`, `V`, `y` (copy source via `pbcopy`), `p` (pin: write `~/.cache/herdr-md/selection.json`), `Enter` (fold a heading or follow its first link), `/` search with `Enter`/`Shift-Enter`, `n/N`, `#`, `C`, `B`, `Esc`. A click puts the cursor on that block; clicking a heading folds it.
-- Figures render in one batch per load through `node render/render.mjs <jobs file>` (a file under `.cache`: Herdr's `exec()` refuses an argument of about 1 KB or more); the first time, the mod runs `npm install` there. Outputs are cached by a hash of source and colors, so a theme change re-renders once.
+- Figures render through two native programs, run with `exec()`: math in one `render-svg` run per batch, each Mermaid diagram in one `merman-cli` run. Their input goes through files under `.cache/tmp`: `exec()` has no stdin and refuses an argument of about 1 KB or more. Outputs are cached by a hash of source and colors, so a theme change re-renders once.
 
 ## Built from
 
 - `mods/herdr-md/main.js`: one `View`. Parses with vendored `marked` (`marked.js`) plus a block extension for `$$…$$`; top-level tokens (lists split into one block per item) become rows, each measured with `on_size_change` to place the viewport.
 - `tex.js`: inline TeX → Unicode (Greek, operators, super/subscripts, `\frac`, accents) and the inline `$…$` rule (no space inside the dollars, no digit after, so prices stay text).
 - Paragraph and cell text: `TextView.markdown` (inherits size and font, ignores parent color). Headings are plain text so they can be colored.
-- `render/render.mjs`: MathJax (`mathjax-full`, liteAdaptor, SVG output, `currentColor` → theme foreground) and [merman-cli](https://github.com/Latias94/merman) for Mermaid: SVG (`--svg-pipeline resvg-safe`, for GPUI's resvg) with transparent background and theme variables. merman measures labels with font files passed in (the viewer's family, then sans and per-script fallbacks), and the SVG names the same families.
+- `figure.js` and `renderJobs` in `main.js`: [RaTeX](https://github.com/erweixin/RaTeX)'s `render-svg` for math (SVG with glyphs as paths, in the theme foreground; macro definitions rewritten as `\gdef` and carried to later formulas in the batch; inline depth measured against a tall strut) and [merman-cli](https://github.com/Latias94/merman) for Mermaid: SVG (`--svg-pipeline resvg-safe`, for GPUI's resvg) with transparent background and theme variables. merman measures labels with font files passed in (the viewer's family, then sans and per-script fallbacks), and the SVG names the same families.
 - `mdh` (Python 3): `open`, `hl`, `focus`, `clear`, `show`, `sel`.
-- `herdr` APIs: `props`, `readTextFile`, `watchFolder`, `exec`, `theme`, `settings`, `home`, `nextCommand`, `panes`. Programs: `node`, `npm`, `cp`, `mkdir`, `sips`, `pbcopy`.
+- `herdr` APIs: `props`, `readTextFile`, `watchFolder`, `exec`, `theme`, `settings`, `home`, `nextCommand`, `panes`. Programs: `render-svg`, `merman-cli`, `fc-match`, `cp`, `mkdir`, `sips`, `pbcopy`.
 
 ## Watch out
 

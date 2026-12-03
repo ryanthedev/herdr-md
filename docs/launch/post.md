@@ -10,7 +10,7 @@ Video and code: https://github.com/ryanthedev/herdr-md
 
 Tables render as bordered cards. Task lists get `✓` and `○`. GitHub
 `> [!NOTE]` and `> [!WARNING]` callouts become cards. Code blocks get syntax
-colors and a copy button. `$$…$$` display math is typeset by MathJax, and
+colors and a copy button. `$$…$$` display math is typeset by RaTeX, and
 inline `$…$` turns into Unicode (`ŷ = wᵀx + b`). Mermaid fences render as
 diagrams in your theme's colors.
 
@@ -45,10 +45,9 @@ and the source text.
 
 - The Herdr desktop app. Built and tested on macOS only.
 - Python 3 for `mdh`.
-- For math and Mermaid: Node.js. The first formula triggers a one-time
-  `npm install` of MathJax, the mod's only network access. Mermaid needs
-  [merman-cli](https://github.com/Latias94/merman), a native renderer.
-  Without them, figures show their source. Remote images are never fetched.
+- For math, [RaTeX](https://github.com/erweixin/RaTeX)'s `render-svg`; for
+  Mermaid, [merman-cli](https://github.com/Latias94/merman). Both are native
+  renderers. Without them, figures show their source. Remote images are never fetched.
 
 ## Install
 

@@ -80,9 +80,9 @@ driver takes `WIN`, `CX`, `CY`, `PARK` and `HERDR_APP_HOME`. Post:
 
 ## Verify before recording
 
-- Mod installed as a copy (`scripts/dev-sync.sh`), `mdh` on PATH, Node/npm, merman-cli. **Prewarm** math and Mermaid in the final theme: the first-use `npm install` would stall the footage.
+- Mod installed as a copy (`scripts/dev-sync.sh`), `mdh` on PATH, RaTeX's `render-svg`, merman-cli. **Prewarm** math and Mermaid in the final theme so no figure renders on camera.
 - Rehearse: `scripts/drive-take.sh --dry-run`, then a real run. Unverified until then: theGrid key names (shifted letters and `{ } ] ?` go through `input type`), the outline's starting entry (`j` ×3 should land on Writing math), `mdh sel` printing the pinned range, and `Backspace` gliding back to Links (heights fix of 2026-11-08, not seen on screen). Already seen on screen: three changed blocks and the glide to them right after a highlight.
-- Captions must say display math is MathJax and inline math is Unicode; remote images are placeholders by design.
+- Captions must say display math is RaTeX and inline math is Unicode; remote images are placeholders by design.
 
 ## Existing skills looked at (none used as-is)
 

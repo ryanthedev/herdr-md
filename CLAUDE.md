@@ -28,7 +28,7 @@ Herdr's own docs are the truth: `~/.config/herdr-app/AGENTS.md`, `gpui-kit.d.ts`
 - A long-running main window can exhaust its shared mod JS runtime: every mod, built-ins too, then shows "did not load: Null\"null\"" until Herdr restarts. Bound anything that grows with file size (marked.lexer is superlinear in QuickJS); verify in an isolated Herdr (HERDR_APP_HOME=~/.cache/hdt-md; `~/.cache/hdt` is herdr-draw's), not by reloading.
 - `herdr-app shot` can hand back a stale frame from a window that isn't redrawing: if two shots match after a change, capture the window itself (`screencapture -x -o -l<theGrid window id>`).
 - An `Input`'s `submit` and the view's `on_key_down` both see Enter: act in one, or a single press acts twice.
-- `exec()` won't start a program given an argument of about 1 KB or more (code -1, nothing runs): pass big payloads through a file under `.cache`.
+- `exec()` won't start a program given an argument of about 1 KB or more (code -1, nothing runs), and has no stdin: pass big payloads through a file under `.cache`.
 
 ## Commits
 
