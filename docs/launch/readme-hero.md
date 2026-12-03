@@ -13,7 +13,7 @@ https://github.com/user-attachments/assets/0da11259-cf8d-490e-943c-72fb9807540d
 - **Reads like a real document.** Heading sizes and colors from your Herdr
   theme, your terminal font, tables, task lists, `> [!NOTE]` callouts, and code
   blocks with syntax colors and a copy button.
-- **Math and diagrams in place.** MathJax typesets `$$…$$`, inline `$…$`
+- **Math and diagrams in place.** RaTeX typesets `$$…$$`, inline `$…$`
   becomes Unicode (`ŷ = wᵀx + b`), and ` ```mermaid ` fences render in your
   theme's colors.
 - **Moves like vim.** A block cursor with counts (`5j`), smooth glide

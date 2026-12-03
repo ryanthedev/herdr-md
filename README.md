@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/0da11259-cf8d-490e-943c-72fb9807540d
 - **Reads like a real document.** Heading sizes and colors from your Herdr
   theme, your terminal font, tables, task lists, `> [!NOTE]` callouts, and code
   blocks with syntax colors and a copy button.
-- **Math and diagrams in place.** MathJax typesets `$$…$$`, inline `$…$`
+- **Math and diagrams in place.** [RaTeX](https://github.com/erweixin/RaTeX) typesets `$$…$$`, inline `$…$`
   becomes Unicode (`ŷ = wᵀx + b`), ` ```mermaid ` fences render in your
   theme's colors, and d2l-book `:eqref:` / `:numref:` roles become working
   cross-references.
@@ -48,12 +48,16 @@ cp -R herdr-md/mods/herdr-md ~/.config/herdr-app/mods/
 ln -s ~/.config/herdr-app/mods/herdr-md/mdh ~/.local/bin/mdh   # the CLI for agents
 ```
 
-**Needs:** Herdr desktop app. For math and Mermaid, Node.js with npm (the mod
-runs `npm install` in its `render/` folder the first time it meets a formula or
-diagram, about 400 MB with Mermaid's tooling) and, for Mermaid only, an
-installed Chrome, Chromium, Brave or Edge (none is downloaded; set
-`CHROME_PATH` if yours is elsewhere). Without them everything else works and
-figures show their source. Videos need `ffmpeg` (Homebrew's is found).
+**Needs:** Herdr desktop app. Math and Mermaid each need one native program,
+both MIT/Apache Rust tools you install once:
+[RaTeX](https://github.com/erweixin/RaTeX)'s `render-svg` for math
+(`cargo install ratex-svg --features 'cli embed-fonts'`, or a prebuilt binary
+from its releases) and [merman-cli](https://github.com/Latias94/merman) for
+Mermaid (`cargo install merman-cli`, or a prebuilt binary). They're looked for
+in `~/.cargo/bin`, on `PATH` and in Homebrew's bin; set `RATEX_SVG` or
+`MERMAN_CLI` to point elsewhere. Without them everything else works and
+figures show their source. Videos need `ffmpeg`
+(Homebrew's is found).
 Built and tested on macOS; image sizing (`sips`) and
 copy (`pbcopy`) are macOS tools.
 
@@ -64,11 +68,10 @@ on that machine where Herdr is the window showing it. Herdr can't watch a remote
 folder, so the viewer polls every 1.5 s. Images and videos are copied over (images up
 to 20 MB, videos up to 32 MB) into `.cache/`.
 
-**What it runs:** `node`/`npm` (renderers), `ffmpeg`/`ffprobe` (video frames), `cp`, `mkdir`, `sips`, `pbcopy`. It
+**What it runs:** `render-svg` and `merman-cli` (figures, with `fc-match`, `find`, `wc`, `uname` and `cksum` to pick fonts and stamp the cache), `ffmpeg`/`ffprobe` (video frames), `cp`, `mkdir`, `sips`, `pbcopy`. It
 reads the file you open and the images it links, writes only inside its own
 folder (`.cache/`) and `~/.cache/herdr-md/` (highlights and your selection),
-and fetches nothing from the network except that one-time `npm install`.
-Remote images in documents are never fetched.
+and fetches nothing from the network. Remote images in documents are never fetched.
 
 **Media:** GIFs animate. A local `![](clip.mp4)` (or `.mov`, `.m4v`, `.webm`)
 plays inline with no sound: the first 20 s at 10 fps, at most 720 px wide,
@@ -234,10 +237,10 @@ Clicking a heading's arrow folds it too.
 
 Herdr hot-reloads mods on save but doesn't follow a symlinked mod folder, so
 edit here and run `scripts/dev-sync.sh` to copy the mod into
-`~/.config/herdr-app/mods/herdr-md` (it skips `node_modules` and `.cache`).
+`~/.config/herdr-app/mods/herdr-md` (it skips `.cache`).
 
 ## License
 
 MIT. Bundles [marked](https://github.com/markedjs/marked) (MIT,
-`mods/herdr-md/marked.LICENSE.md`); MathJax and mermaid-cli are installed from
-npm on first use under their own licenses.
+`mods/herdr-md/marked.LICENSE.md`); RaTeX and merman-cli are installed by you,
+each under its own license.
