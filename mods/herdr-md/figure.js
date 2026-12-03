@@ -1,6 +1,20 @@
 // Figure text handling, kept free of Herdr APIs so node can test it: TeX going to
 // RaTeX's render-svg and the SVG it returns, and merman-cli's config and SVG.
 
+export function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); }
+
+// Herdr's writeTextFile takes 1 MiB at most: text in pieces of at most n UTF-16 units
+// (UTF-8 is at most 4 bytes for each), never splitting a surrogate pair.
+export function pieces(text, n) {
+  const out = [];
+  for (let i = 0; i < text.length;) {
+    let end = Math.min(i + n, text.length);
+    if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end--;
+    out.push(text.slice(i, end)); i = end;
+  }
+  return out;
+}
+
 // ---- math (RaTeX: https://github.com/erweixin/RaTeX) ----
 
 // MathJax laid math out in ex, and the viewer's sizes are in px per ex; RaTeX works
@@ -74,19 +88,35 @@ export function texLine(src) {
 // Every macro definition in a batch's formulas, as \gdef: checked alone before any is carried.
 export const texDefs = srcs => [...new Set(srcs.flatMap(s => { const [line] = texLine(s); return line ? macros(line).defs : []; }))];
 
+const defName = d => /^\\gdef(\\(?:[a-zA-Z]+|.))/.exec(d)?.[1] ?? "";
+const mentions = (tex, name) => /[a-zA-Z]$/.test(name) ? tex.split(name).slice(1).some(rest => !/^[a-zA-Z]/.test(rest)) : tex.includes(name);
+// The definitions `tex` uses, directly or through another one, in the order they were made.
+function used(tex, defs) {
+  const need = new Set(), todo = [tex];
+  while (todo.length) {
+    const t = todo.pop();
+    for (const d of defs) if (!need.has(d) && mentions(t, defName(d))) { need.add(d); todo.push(d); }
+  }
+  return defs.filter(d => need.has(d));
+}
+
 // A batch's formulas as render-svg lines: [{ line, prefix } | { error }]. A formula may use
 // macros an earlier one defined, as it could with MathJax; only definitions `ok` accepts are
-// carried, so one render-svg rejects fails its own formula alone.
+// carried, so one render-svg rejects fails its own formula alone, and only those it uses,
+// so its output (and file: see mathFile) doesn't change with unrelated ones.
 export function texBatch(srcs, ok) {
   const carried = [];
   return srcs.map(src => {
     const [line, error] = texLine(src);
     if (error) return { error };
-    const m = macros(line), prefix = carried.join("");
+    const m = macros(line), prefix = used(m.line, carried).join("");
     carried.push(...m.defs.filter(d => ok(d) && !carried.includes(d)));
     return { line: prefix + m.line, prefix };
   });
 }
+
+// The same formula with other macros carried to it is another figure: its own file.
+export const mathFile = (out, prefix) => prefix ? out.replace(/(\.svg)?$/, `-${fnv(prefix)}$1`) : out;
 
 // One render-svg run's output: stderr has "OK n …" or "ERR n … — message" per input
 // line, stdout one SVG per OK. Returns per line: { svg } or { error }.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { macros, texLine, texDefs, texBatch, ratexResults, displayMath, inlineMath, mermaidSvg, fontCss } from "../mods/herdr-md/figure.js";
+import { pieces, mathFile, macros, texLine, texDefs, texBatch, ratexResults, displayMath, inlineMath, mermaidSvg, fontCss } from "../mods/herdr-md/figure.js";
 
 test("texLine joins lines, drops comments and \\require, keeps \\%", () => {
   assert.deepEqual(texLine("a % note\n+ b \\% c\n\\require{cancel}d"), ["a + b \\% c d", null]);
@@ -59,7 +59,7 @@ test("texBatch carries only accepted definitions to later formulas", () => {
   const ok = d => !d.includes("bad");
   assert.deepEqual(texBatch(srcs, ok), [
     { line: "\\gdef\\R{\\mathbb{R}} \\R", prefix: "" },
-    { line: "\\gdef\\R{\\mathbb{R}}\\gdef\\bad#2{x} y", prefix: "\\gdef\\R{\\mathbb{R}}" },
+    { line: "\\gdef\\bad#2{x} y", prefix: "" },
     { line: "\\gdef\\R{\\mathbb{R}}\\R + 1", prefix: "\\gdef\\R{\\mathbb{R}}" },
     { error: "empty formula" },
   ]);
@@ -72,4 +72,24 @@ test("texLine: a comment after \\\\ is still a comment", () => {
 test("mermaidSvg leaves label text alone", () => {
   const r = mermaidSvg(`<svg viewBox="0 0 10 10"><text style="font-family:Verdana">set font-family: x</text></svg>`, "'A', sans-serif");
   assert.match(r.svg, /style="font-family:'A', sans-serif">set font-family: x</);
+});
+
+test("texBatch carries only the definitions a formula uses, through other macros too", () => {
+  const ok = () => true;
+  const [, b, c, d] = texBatch(["\\def\\a{1}\\def\\ab{\\a+2}\\def\\c{3}", "\\ab", "E = mc^2", "\\c\\c"], ok);
+  assert.equal(b.prefix, "\\gdef\\a{1}\\gdef\\ab{\\a+2}");
+  assert.equal(c.prefix, "");
+  assert.equal(d.prefix, "\\gdef\\c{3}");
+});
+
+test("mathFile names a formula with carried macros by them", () => {
+  assert.equal(mathFile("/r/ab12.svg", ""), "/r/ab12.svg");
+  assert.match(mathFile("/r/ab12.svg", "\\gdef\\V{v}"), /^\/r\/ab12-[0-9a-f]+\.svg$/);
+  assert.notEqual(mathFile("/r/ab12.svg", "\\gdef\\V{v}"), mathFile("/r/ab12.svg", "\\gdef\\V{w}"));
+});
+
+test("pieces splits text without breaking a surrogate pair", () => {
+  assert.deepEqual(pieces("abcdef", 4), ["abcd", "ef"]);
+  assert.deepEqual(pieces("ab😀cd", 3), ["ab", "😀c", "d"]);
+  assert.equal(pieces("x".repeat(10), 4).join(""), "x".repeat(10));
 });

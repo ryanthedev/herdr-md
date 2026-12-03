@@ -20,7 +20,7 @@ import { marked, splitChunks, capSource, refDefs, lexChunk, blocks, LEX_MAX } fr
 import { inlineMath, splitInline, texToUnicode } from "./tex.js";
 import { hash as bhash, diffBlocks, slug, labelOf, inlineRoles, footnoteBackId, alertOf, ALERTS, nextNumberMode, ordinals, gutterLabel, nextLook, nextMotion, parseCursorPref, cursorParts, LOOK_NAMES } from "./doc.js";
 import { cacheFlow } from "./flow-cache.js";
-import { EX_EM, STRUT, texDefs, texBatch, ratexResults, viewBox, displayMath, inlineMath as inlineMathSvg, fontCss, mermaidConfig, mermaidSvg } from "./figure.js";
+import { fnv, pieces, mathFile, EX_EM, STRUT, texDefs, texBatch, ratexResults, viewBox, displayMath, inlineMath as inlineMathSvg, fontCss, mermaidConfig, mermaidSvg } from "./figure.js";
 import { listFiles, parseRecent, pushRecent, rank, runs, previewSource, parseConfig, layoutOf, sizeOf, within, shape, shorten } from "./picker.js";
 import { VIDEO_FPS, stopped, command, tick } from "./video.js";
 import { machineCandidates, STAT_SH, parseStats, CHUNK, CHUNK_SH, slices } from "./remote.js";
@@ -29,7 +29,6 @@ import { machineCandidates, STAT_SH, parseStats, CHUNK, CHUNK_SH, slices } from 
 // the hash covers the source and the colors used.
 const MOD = "herdr-md";
 const FIG = `mods/${MOD}/.cache/r`;
-function fnv(str) { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); }
 const isMermaid = tok => tok.type === "code" && /^mermaid\b/i.test(tok.lang || "");
 const isMath = tok => tok.type === "math" || (tok.type === "code" && /^(math|latex|tex)$/i.test(tok.lang || ""));
 
@@ -83,8 +82,7 @@ function tool(name) {
     .then(r => { const p = r.stdout.trim(); if (r.code !== 0 || !p) throw new Error(hint); return p; })
     .catch(e => { tools[name] = null; throw e; });
 }
-// What a figure's output depends on beyond its own text: the renderer's version (render-svg
-// has no --version: its checksum stands in) and, for math, the macros carried to it.
+// The renderer a figure came from: render-svg has no --version, so its checksum stands in.
 const versions = {};
 function version(name) {
   return versions[name] ??= tool(name)
@@ -92,18 +90,29 @@ function version(name) {
     .catch(e => { versions[name] = null; throw e; });
 }
 const stampOf = async j => j.kind === "math"
-  ? `${RENDERER} ratex ${await version("render-svg")} ${fnv(j.prefix || "")}`
+  ? `${RENDERER} ratex ${await version("render-svg")}`
   : `${RENDERER} ${await version("merman-cli")}`;
 
 // writeTextFile only creates or replaces a file whose text it was shown: clear it first.
 // Another viewer may write the same figure at once; its copy is as good.
-async function put(path, text) {
+async function write(path, text) {
   await exec("rm", ["-f", path]);
   try { await writeTextFile(path, text, null); }
   catch (e) { if ((await exec("test", ["-f", path])).code !== 0) throw e; }
 }
 let tmpSeq = 0, swept;
 const tmpFile = ext => `${appHome()}/${CACHE}/tmp/${Date.now()}-${++tmpSeq}.${ext}`;
+// Past writeTextFile's 1 MiB (a big diagram), pieces are joined by cat and moved into place.
+async function put(path, text) {
+  const parts = pieces(text, 256 << 10);
+  if (parts.length === 1) return write(path, text);
+  const files = parts.map(() => tmpFile("part"));
+  try {
+    for (const [k, part] of parts.entries()) await write(files[k], part);
+    const r = await exec("sh", ["-c", 'out=$1; shift; cat "$@" > "$out.$$" && mv -f "$out.$$" "$out"', "put", path, ...files]);
+    if (r.code !== 0) throw new Error(`couldn't write ${path.split("/").pop()}: ${(r.stderr || "").trim()}`);
+  } finally { exec("rm", ["-f", ...files]).catch(() => {}); }
+}
 
 // merman measures labels with font files passed in (its own system-font lookup refuses
 // most fonts, and it takes 64 MiB of them at most): the viewer's family, then sans and
@@ -223,7 +232,11 @@ async function renderJobs(jobs) {
   renderJobs.oldNode ??= exec("rm", ["-rf", `${appHome()}/mods/${MOD}/render`]).catch(() => {});
   const maths = jobs.filter(j => j.kind === "math"), srcs = maths.map(j => j.src);
   const good = new Set(await goodDefs(texDefs(srcs))), lines = texBatch(srcs, d => good.has(d));
-  const prepared = jobs.map(j => j.kind === "math" ? { ...j, ...lines[maths.indexOf(j)] } : j);
+  const prepared = jobs.map(j => {
+    if (j.kind !== "math") return j;
+    const l = lines[maths.indexOf(j)];
+    return { ...j, ...l, out: mathFile(j.out, l.prefix) };
+  });
   const results = await Promise.all(prepared.map(async j => {
     if (j.error) return { error: j.error };
     try {
@@ -257,7 +270,9 @@ async function renderJobs(jobs) {
     if (!results[k].todo) continue;
     try { await done(k, await mermaidJob(j)); } catch (e) { results[k] = { error: String(e.message || e) }; }
   }
-  return results.map((r, k) => r.error ? { out: jobs[k].out, error: r.error.split("\n")[0].slice(0, 200) } : { out: jobs[k].out, w: r.w, h: r.h });
+  // out: the job's, to find it by; file: where it went (math with macros carried has its own).
+  return results.map((r, k) => r.error ? { out: jobs[k].out, error: r.error.split("\n")[0].slice(0, 200) }
+    : { out: jobs[k].out, file: prepared[k].out, w: r.w, h: r.h });
 }
 
 const VIDEO_MAX = 20, VIDEO_W = 720;
@@ -1102,7 +1117,7 @@ export default class Md extends View {
     try {
       for (const res of await renderJobs(jobs)) {
         const key = res.out.split("/").pop().replace(/\.svg$/, "");
-        this.figs[key] = res.error ? { error: res.error } : { path: `${FIG}/${key}.svg`, w: res.w, h: res.h };
+        this.figs[key] = res.error ? { error: res.error } : { path: `${FIG}/${res.file.split("/").pop()}`, w: res.w, h: res.h };
       }
     } catch (e) { for (const j of jobs) this.figs[j.out.split("/").pop().replace(/\.\w+$/, "")] = { error: String(e) }; }
     for (const [tok, key] of waiting) tok.fig = key;
@@ -1231,7 +1246,7 @@ export default class Md extends View {
             const jobs = this.inlineJobs; this.inlineJobs = [];
             const keyOf = j => j.out.split("/").pop().replace(/\.svg$/, "");
             try {
-              for (const res of await renderJobs(jobs)) this.figs[keyOf(res)] = res.error ? { error: res.error } : { path: `${FIG}/${res.out.split("/").pop()}`, w: res.w, h: res.h };
+              for (const res of await renderJobs(jobs)) this.figs[keyOf(res)] = res.error ? { error: res.error } : { path: `${FIG}/${res.file.split("/").pop()}`, w: res.w, h: res.h };
             } catch (e) { for (const j of jobs) this.figs[keyOf(j)] = { error: String(e) }; }
             cx.notify();
           }
