@@ -40,7 +40,7 @@ on the person's PATH, since opening files and every agent feature go through it:
 - `mods/herdr-md/main.js`: one `View`. Parses with vendored `marked` (`marked.js`) plus a block extension for `$$…$$`; top-level tokens (lists split into one block per item) become rows, each measured with `on_size_change` to place the viewport.
 - `tex.js`: inline TeX → Unicode (Greek, operators, super/subscripts, `\frac`, accents) and the inline `$…$` rule (no space inside the dollars, no digit after, so prices stay text).
 - Paragraph and cell text: `TextView.markdown` (inherits size and font, ignores parent color). Headings are plain text so they can be colored.
-- `render/render.mjs`: MathJax (`mathjax-full`, liteAdaptor, SVG output, `currentColor` → theme foreground) and `@mermaid-js/mermaid-cli`'s `renderMermaid` on one puppeteer browser using the installed Chrome-family app, PNG at 2× with transparent background and theme variables.
+- `render/render.mjs`: MathJax (`mathjax-full`, liteAdaptor, SVG output, `currentColor` → theme foreground) and [merman-cli](https://github.com/Latias94/merman) for Mermaid: PNG at 2× with transparent background and theme variables, font files passed in (the viewer's family, then sans and per-script fallbacks).
 - `mdh` (Python 3): `open`, `hl`, `focus`, `clear`, `show`, `sel`.
 - `herdr` APIs: `props`, `readTextFile`, `watchFolder`, `exec`, `theme`, `settings`, `home`, `nextCommand`, `panes`. Programs: `node`, `npm`, `cp`, `mkdir`, `sips`, `pbcopy`.
 
@@ -54,7 +54,7 @@ on the person's PATH, since opening files and every agent feature go through it:
 - Don't name a method `render` for anything but the view, and don't store search text in a token's `text` field (it corrupts the TeX and code copy).
 - Animate the cursor with `.loop`, never a timer. The loop clock is shared by every view, so a freshly drawn cursor joins mid-cycle and can land unlit: keep it still while it moves and start the motion after ~700ms at rest. Opacity is clamped, so `from: 5, to: -4`, linear, makes a hard blink.
 - `.loop("width" | "height" | "left" | "top")` takes zoomed pixels (as `on_size_change` reports them), unlike `w()`/`top()`.
-- Mermaid labels need a real browser; the first diagram costs ~3s for Chrome to start.
+- merman-cli's own system-font lookup refuses most fonts, and it takes at most 64 MiB of font files: emoji don't fit, so they render as boxes.
 
 ## Done when
 

@@ -928,6 +928,9 @@ export default class Md extends View {
       if (has.code !== 0) {
         const i = await exec("sh", ["-c", 'cd "$1" && npm install --no-audit --no-fund --silent', "install", dir]);
         if (i.code !== 0) throw new Error(`npm install failed (Node.js and npm are needed): ${(i.stderr || "").slice(0, 160)}`);
+      } else if ((await exec("test", ["-d", `${dir}/node_modules/puppeteer`])).code === 0) {
+        // An install from before merman-cli: drop mermaid-cli and Chrome's tooling (~400 MB).
+        await exec("sh", ["-c", 'cd "$1" && npm prune --no-audit --no-fund --silent', "prune", dir]);
       }
     })();
     try { await this.deps; } catch (e) { this.deps = null; throw e; }

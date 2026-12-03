@@ -79,17 +79,23 @@ function mermanCli() {
 }
 
 // merman's own system-font lookup refuses most fonts (a hard size cap), so files are
-// passed in: the viewer's family, then sans and CJK fallbacks (a missing glyph is a box).
+// passed in: the viewer's family, then sans and per-script fallbacks (a missing glyph
+// is a box). merman refuses more than 64 MiB of font files in all.
+const FONT_BUDGET = 64 << 20;
+const SCRIPTS = ["zh-cn", "ko", "ar", "he"];
 const MAC_FONT_DIRS = [path.join(os.homedir(), "Library/Fonts"), "/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental"];
 const FALLBACK_FONTS = {
-  darwin: ["/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"],
-  win32: ["C:\\Windows\\Fonts\\arial.ttf", "C:\\Windows\\Fonts\\msyh.ttc"],
+  darwin: ["/System/Library/Fonts/Helvetica.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"],
+  win32: ["C:\\Windows\\Fonts\\arial.ttf", "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\malgun.ttf"],
 };
 const norm = s => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-function fcMatch(pattern) {
+// fc-match always answers with something: with `family`, only a font of that family counts.
+function fcMatch(pattern, family) {
   const fc = which("fc-match"); if (!fc) return null;
-  const r = spawnSync(fc, ["-f", "%{file}", pattern], { encoding: "utf8", timeout: 5000 });
-  return r.status === 0 && r.stdout ? r.stdout : null;
+  const r = spawnSync(fc, ["-f", "%{family}\n%{file}", pattern], { encoding: "utf8", timeout: 5000 });
+  const [names = "", file] = r.status === 0 ? r.stdout.split("\n") : [];
+  if (family && !names.split(",").some(n => norm(n) === norm(family))) return null;
+  return file || null;
 }
 function macFont(family) {
   const want = norm(family), found = [];
@@ -106,15 +112,21 @@ function fontFiles(font) {
   const family = (font || "").split(",")[0].trim().replace(/^["']|["']$/g, "");
   if (fontCache.has(family)) return fontCache.get(family);
   const files = [
-    family && (fcMatch(family) || (process.platform === "darwin" ? macFont(family) : null)),
-    fcMatch("sans-serif"), fcMatch("sans-serif:lang=zh-cn"),
+    family && (fcMatch(family, family) || (process.platform === "darwin" ? macFont(family) : null)),
+    fcMatch("sans-serif"), ...SCRIPTS.map(l => fcMatch(`sans-serif:lang=${l}`)),
     ...(FALLBACK_FONTS[process.platform] || []),
   ];
-  const list = [...new Set(files.filter(f => f && fs.existsSync(f)))];
+  let total = 0;
+  const list = [...new Set(files.filter(f => f && fs.existsSync(f)))].filter(f => {
+    const size = fs.statSync(f).size;
+    if (total + size > FONT_BUDGET) return false;
+    total += size; return true;
+  });
   fontCache.set(family, list);
   return list;
 }
 
+const RASTER_MAX = 16384, RASTER_PIXELS = 8192 * 8192;
 let tmp;
 function mermaid(job) {
   const c = job.colors || {}, font = job.font || "sans-serif", scale = job.scale || 2;
@@ -136,17 +148,27 @@ function mermaid(job) {
   const cfg = path.join(tmp, "mermaid.json");
   fs.writeFileSync(cfg, JSON.stringify(config));
   const fonts = fontFiles(font);
-  const args = ["render", "-", "-q", "-f", "png", "-s", String(scale), "-b", "transparent", "-c", cfg, "-o", job.out,
+  const common = ["-q", "-c", cfg,
     // Gantt's "today" line uses the real date, as Mermaid in a browser does.
     "--system-clock", "--system-timezone",
-    // The 4096px default would quietly shrink a wide diagram at the zoom overlay's 4x.
-    "--raster-max-width", "16384", "--raster-max-height", "16384", "--raster-max-pixels", String(8192 * 8192),
     ...(fonts.length ? ["--font-system", "off", ...fonts.flatMap(f => ["--font-file", f])] : [])];
-  const r = spawnSync(mermanCli(), args, { input: job.src, encoding: "utf8", timeout: 30000 });
+  runMerman(["render", "-", "-f", "png", "-s", String(scale), "-b", "transparent", "-o", job.out, ...common,
+    // The 4096px default would quietly shrink a wide diagram at the zoom overlay's 4x.
+    "--raster-max-width", String(RASTER_MAX), "--raster-max-height", String(RASTER_MAX), "--raster-max-pixels", String(RASTER_PIXELS)], job.src);
+  const { w, h } = pngSize(fs.readFileSync(job.out));
+  // Past the cap the PNG is shrunk to fit, so the size in CSS px comes from the SVG.
+  if (Math.max(w, h) >= RASTER_MAX || w * h >= RASTER_PIXELS * 0.99) {
+    const svg = runMerman(["render", "-", "-f", "svg", ...common], job.src).stdout;
+    const vb = svg.match(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/);
+    if (vb) return { w: Math.round(+vb[1]), h: Math.round(+vb[2]) };
+  }
+  return { w: Math.round(w / scale), h: Math.round(h / scale) };
+}
+function runMerman(args, src) {
+  const r = spawnSync(mermanCli(), args, { input: src, encoding: "utf8", timeout: 30000, maxBuffer: 256 << 20 });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error((r.stderr || `merman-cli exited ${r.status}`).trim().split("\n")[0]);
-  const { w, h } = pngSize(fs.readFileSync(job.out));
-  return { w: Math.round(w / scale), h: Math.round(h / scale) };
+  return r;
 }
 
 for (const job of jobs) {
