@@ -1,9 +1,10 @@
 // Batch renderer for the md viewer: TeX -> SVG (MathJax, no browser) and
 // Mermaid -> SVG (merman-cli, a native Mermaid renderer; no browser).
 //   node render.mjs jobs.json | '<jobs JSON>'   ->  prints [{ out, w, h, error? }] (w/h in CSS px)
-// jobs: [{ kind: "math" | "mermaid", src, out, color, font, display?, scale? }]
+// jobs: [{ kind: "math" | "mermaid", src, out, color?, colors?, font?, exPx?, inline?, scale? }]
 // scale: Mermaid's pixel density (default 2; the zoom overlay asks for 4).
-// A job whose `out` exists is skipped (outputs are named by content hash).
+// Outputs are named by content hash: one is reused while `out` and its `out.json`
+// sidecar ({ w, h, v }) exist and v matches the renderer (see RENDERER below).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,14 +66,15 @@ function inlineSvg(job, svg) {
 // ---- mermaid ----
 // merman-cli: https://github.com/Latias94/merman. A Herdr started from the Dock
 // lacks cargo's and Homebrew's bin on PATH, so those are searched too.
-const EXE = process.platform === "win32" ? ".exe" : "";
+const EXE = process.platform === "win32" ? ".exe" : "";   // Windows is untested
 const SEARCH = [...(process.env.PATH || "").split(path.delimiter), path.join(os.homedir(), ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
 function which(name) {
   return SEARCH.map(d => d && path.join(d, name + EXE)).find(p => p && fs.existsSync(p));
 }
 let merman;
 function mermanCli() {
-  merman ??= [process.env.MERMAN_CLI].find(p => p && fs.existsSync(p)) || which("merman-cli");
+  const env = process.env.MERMAN_CLI;
+  merman ??= env && fs.existsSync(env) ? env : which("merman-cli");
   if (!merman) throw new Error("Mermaid needs merman-cli: cargo install merman-cli, or a release from github.com/Latias94/merman (or set MERMAN_CLI)");
   return merman;
 }
@@ -134,12 +136,12 @@ function fonts(font) {
   return got;
 }
 
-// The root's width and height size the image: the zoom overlay's 4x gets twice the
-// pixels, capped well inside a GPU texture.
-const SVG_MAX = 8192;
+// The root's width and height size the image: at the default density it's the CSS
+// size, and the zoom overlay's 4x gets twice the pixels, capped well inside a GPU texture.
+const BASE_SCALE = 2, SVG_MAX = 8192;
 let tmp;
 function mermaid(job) {
-  const c = job.colors || {}, scale = job.scale || 2, f = fonts(job.font);
+  const c = job.colors || {}, scale = job.scale || BASE_SCALE, f = fonts(job.font);
   const config = {
     theme: "base",
     fontFamily: f.css,
@@ -166,11 +168,12 @@ function mermaid(job) {
   fs.rmSync(part, { force: true });
   const vb = svg.match(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/);
   if (!vb) throw new Error("merman-cli wrote an SVG without a viewBox");
-  const w = +vb[1], h = +vb[2], k = Math.min(scale / 2, SVG_MAX / Math.max(w, h));
+  const w = +vb[1], h = +vb[2], k = Math.min(scale / BASE_SCALE, SVG_MAX / Math.max(w, h));
   // merman sizes the root to its container (width="100%"); an image needs pixels.
   svg = svg.replace(/<svg\b[^>]*>/, tag => tag.replace(/\s(width|height)="[^"]*"/g, "")
     .replace("<svg", `<svg width="${Math.round(w * k)}" height="${Math.round(h * k)}"`))
-    // Draw with the fonts merman measured with, whatever family the diagram asked for.
+    // A diagram's own %%{init}%% fontFamily overrides ours, but merman can only measure
+    // with the files it was given: name those, so what's drawn matches what was measured.
     .replace(/font-family:(?:&quot;|&#39;|[^;"}<])*/g, `font-family:${f.css}`)
     .replace(/font-family="[^"]*"/g, `font-family="${f.css}"`);
   writeAtomic(job.out, svg);
@@ -182,10 +185,12 @@ function writeAtomic(file, text) {
   fs.writeFileSync(part, text);
   fs.renameSync(part, file);
 }
-let mermanVersion;
+// Bump when this file changes how diagrams look; a new merman-cli version also redoes them.
+const RENDERER = "svg-1";
+let stampCache;
 function mermanStamp() {
-  mermanVersion ??= runMerman(["--version"], "").stdout.trim().split("\n")[0];
-  return mermanVersion;
+  stampCache ??= `${RENDERER} ${runMerman(["--version"], "").stdout.trim().split("\n")[0]}`;
+  return stampCache;
 }
 function runMerman(args, src) {
   const r = spawnSync(mermanCli(), args, { input: src, encoding: "utf8", timeout: 30000, maxBuffer: 256 << 20 });
@@ -196,7 +201,7 @@ function runMerman(args, src) {
 
 for (const job of jobs) {
   try {
-    // A diagram is redone when merman-cli changes version (an upgrade may fix its layout).
+    // Math has no stamp: undefined on both sides, as JSON drops it.
     const stamp = job.kind === "mermaid" ? mermanStamp() : undefined;
     if (fs.existsSync(job.out) && fs.existsSync(job.out + ".json")) {
       const meta = JSON.parse(fs.readFileSync(job.out + ".json", "utf8"));

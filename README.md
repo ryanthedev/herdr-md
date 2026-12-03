@@ -54,7 +54,8 @@ formula) and, for Mermaid only,
 [merman-cli](https://github.com/Latias94/merman), a native Mermaid renderer
 (`cargo install merman-cli`, or a prebuilt binary from its releases; set
 `MERMAN_CLI` if it isn't on `PATH`, `~/.cargo/bin` or Homebrew's bin). Without
-them everything else works and figures show their source. Videos need `ffmpeg` (Homebrew's is found).
+them everything else works and figures show their source. Videos need `ffmpeg`
+(Homebrew's is found).
 Built and tested on macOS; image sizing (`sips`) and
 copy (`pbcopy`) are macOS tools.
 

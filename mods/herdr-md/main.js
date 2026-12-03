@@ -911,8 +911,8 @@ export default class Md extends View {
       if (r.code !== 0 || !r.stdout) throw new Error((r.stderr || `renderer exited ${r.code}`).trim().split("\n").pop().slice(0, 200));
       const out = JSON.parse(r.stdout);
       for (const res of out) {
-        const key = res.out.split("/").pop().replace(/\.\w+$/, "");
-        this.figs[key] = res.error ? { error: res.error } : { path: `${FIG}/${key}.${res.out.split(".").pop()}`, w: res.w, h: res.h };
+        const key = res.out.split("/").pop().replace(/\.svg$/, "");
+        this.figs[key] = res.error ? { error: res.error } : { path: `${FIG}/${key}.svg`, w: res.w, h: res.h };
       }
     } catch (e) { for (const j of jobs) this.figs[j.out.split("/").pop().replace(/\.\w+$/, "")] = { error: String(e) }; }
     for (const [tok, key] of waiting) tok.fig = key;
@@ -923,6 +923,7 @@ export default class Md extends View {
   async runRenderer(jobs) {
     const dir = `${appHome()}/mods/${MOD}/render`;
     // An install from before merman-cli: drop mermaid-cli and Chrome's tooling (~400 MB).
+    // Safe to delete once installs from before it are gone.
     this.pruned ??= exec("test", ["-d", `${dir}/node_modules/puppeteer`])
       .then(r => r.code === 0 && exec("sh", ["-c", 'cd "$1" && npm prune --no-audit --no-fund --silent', "prune", dir])).catch(() => {});
     if (jobs.some(j => j.kind === "math")) {
