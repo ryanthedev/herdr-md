@@ -20,7 +20,7 @@ import { marked, splitChunks, capSource, refDefs, lexChunk, blocks, LEX_MAX } fr
 import { inlineMath, splitInline, texToUnicode } from "./tex.js";
 import { hash as bhash, diffBlocks, slug, labelOf, inlineRoles, footnoteBackId, alertOf, ALERTS, nextNumberMode, ordinals, gutterLabel, nextLook, nextMotion, parseCursorPref, cursorParts, LOOK_NAMES } from "./doc.js";
 import { cacheFlow } from "./flow-cache.js";
-import { EX_EM, STRUT, macros, texLine, ratexResults, viewBox, displayMath, inlineMath as inlineMathSvg, fontCss, mermaidConfig, mermaidSvg } from "./figure.js";
+import { EX_EM, STRUT, texDefs, texBatch, ratexResults, viewBox, displayMath, inlineMath as inlineMathSvg, fontCss, mermaidConfig, mermaidSvg } from "./figure.js";
 import { listFiles, parseRecent, pushRecent, rank, runs, previewSource, parseConfig, layoutOf, sizeOf, within, shape, shorten } from "./picker.js";
 import { VIDEO_FPS, stopped, command, tick } from "./video.js";
 import { machineCandidates, STAT_SH, parseStats, CHUNK, CHUNK_SH, slices } from "./remote.js";
@@ -83,9 +83,17 @@ function tool(name) {
     .then(r => { const p = r.stdout.trim(); if (r.code !== 0 || !p) throw new Error(hint); return p; })
     .catch(e => { tools[name] = null; throw e; });
 }
-let mermanVersion;
-const stampOf = async kind => kind === "math" ? `${RENDERER} ratex`
-  : `${RENDERER} ${await (mermanVersion ??= tool("merman-cli").then(c => exec(c, ["--version"])).then(r => r.stdout.trim().split("\n")[0]).catch(e => { mermanVersion = null; throw e; }))}`;
+// What a figure's output depends on beyond its own text: the renderer's version (render-svg
+// has no --version: its checksum stands in) and, for math, the macros carried to it.
+const versions = {};
+function version(name) {
+  return versions[name] ??= tool(name)
+    .then(c => name === "render-svg" ? exec("cksum", [c]).then(r => r.stdout.split(" ").slice(0, 2).join(" ")) : exec(c, ["--version"]).then(r => r.stdout.trim().split("\n")[0]))
+    .catch(e => { versions[name] = null; throw e; });
+}
+const stampOf = async j => j.kind === "math"
+  ? `${RENDERER} ratex ${await version("render-svg")} ${fnv(j.prefix || "")}`
+  : `${RENDERER} ${await version("merman-cli")}`;
 
 // writeTextFile only creates or replaces a file whose text it was shown: clear it first.
 // Another viewer may write the same figure at once; its copy is as good.
@@ -163,9 +171,9 @@ async function mermaidJob(job) {
   } finally { exec("rm", ["-f", cfg, src]).catch(() => {}); }
 }
 
-// render-svg takes one colour and one style per run; output stops at 8 MiB, and an
-// inline formula's SVG comes twice (see STRUT), so a run takes this many formulas at most.
-const TEX_RUN = 100;
+// render-svg takes one colour and one style per run. exec() output stops at 8 MiB, a big
+// matrix is ~80 KB and an inline formula's SVG comes twice (see STRUT): a run's cap.
+const TEX_RUN = 40;
 const hex6 = c => /^#[0-9a-f]{8}$/i.test(c || "") ? c.slice(0, 7) : c || "#c0caf5";
 async function mathRun(jobs, color, inline) {
   const bin = await tool("render-svg"), file = tmpFile("tex");
@@ -189,6 +197,20 @@ async function mathRun(jobs, color, inline) {
   } finally { exec("rm", ["-f", file]).catch(() => {}); }
 }
 
+// The definitions render-svg accepts on their own: a bad one carried to later formulas
+// would fail them all. None when it can't run; math then fails with that error anyway.
+async function goodDefs(defs) {
+  if (!defs.length) return [];
+  const file = tmpFile("tex");
+  try {
+    const bin = await tool("render-svg");
+    await put(file, defs.join("\n") + "\n");
+    const r = await exec(bin, ["--input", file, "--stdout"]);
+    return ratexResults(r.stdout, r.stderr, defs.length).flatMap((res, k) => res.svg ? [defs[k]] : []);
+  } catch { return []; }
+  finally { exec("rm", ["-f", file]).catch(() => {}); }
+}
+
 // jobs: [{ kind: "math" | "mermaid", src, out, color?, colors?, font?, exPx?, inline?, scale? }]
 // -> [{ out, w, h } | { out, error }], in order. An output is reused while its `out.json`
 // sidecar ({ w, h, v }) says it came from this renderer.
@@ -199,20 +221,13 @@ async function renderJobs(jobs) {
   // Installs from before this kept a Node renderer and its npm packages there. Safe to
   // drop once those installs are gone.
   renderJobs.oldNode ??= exec("rm", ["-rf", `${appHome()}/mods/${MOD}/render`]).catch(() => {});
-  // A formula may use macros an earlier one in the batch defined, as it could with MathJax.
-  const known = [];
-  const prepared = jobs.map(j => {
-    if (j.kind !== "math") return j;
-    const [line, error] = texLine(j.src);
-    if (error) return { ...j, error };
-    const m = macros(line), full = known.join("") + m.line;
-    known.push(...m.defs);
-    return { ...j, line: full };
-  });
+  const maths = jobs.filter(j => j.kind === "math"), srcs = maths.map(j => j.src);
+  const good = new Set(await goodDefs(texDefs(srcs))), lines = texBatch(srcs, d => good.has(d));
+  const prepared = jobs.map(j => j.kind === "math" ? { ...j, ...lines[maths.indexOf(j)] } : j);
   const results = await Promise.all(prepared.map(async j => {
     if (j.error) return { error: j.error };
     try {
-      const v = await stampOf(j.kind), meta = JSON.parse(await readTextFile(`${j.out}.json`) || "null");
+      const v = await stampOf(j), meta = JSON.parse(await readTextFile(`${j.out}.json`) || "null");
       if (meta?.v === v) return { w: meta.w, h: meta.h };
       return { todo: true, v };
     } catch (e) { return { error: String(e.message || e) }; }

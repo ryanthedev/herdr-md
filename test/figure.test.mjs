@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { macros, texLine, ratexResults, displayMath, inlineMath, mermaidSvg, fontCss } from "../mods/herdr-md/figure.js";
+import { macros, texLine, texDefs, texBatch, ratexResults, displayMath, inlineMath, mermaidSvg, fontCss } from "../mods/herdr-md/figure.js";
 
 test("texLine joins lines, drops comments and \\require, keeps \\%", () => {
   assert.deepEqual(texLine("a % note\n+ b \\% c\n\\require{cancel}d"), ["a + b \\% c d", null]);
@@ -51,4 +51,25 @@ test("mermaidSvg sizes the root and names the measured fonts everywhere", () => 
   assert.equal(r.svg.match(/font-family[:=]"?([^;"}]*)/g).length, 3);
   assert.ok(!/Verdana/.test(r.svg));
   assert.throws(() => mermaidSvg("<svg></svg>", css), /viewBox/);
+});
+
+test("texBatch carries only accepted definitions to later formulas", () => {
+  const srcs = ["\\newcommand{\\R}{\\mathbb{R}} \\R", "\\def\\bad#2{x} y", "\\R + 1", "% nothing"];
+  assert.deepEqual(texDefs(srcs), ["\\gdef\\R{\\mathbb{R}}", "\\gdef\\bad#2{x}"]);
+  const ok = d => !d.includes("bad");
+  assert.deepEqual(texBatch(srcs, ok), [
+    { line: "\\gdef\\R{\\mathbb{R}} \\R", prefix: "" },
+    { line: "\\gdef\\R{\\mathbb{R}}\\gdef\\bad#2{x} y", prefix: "\\gdef\\R{\\mathbb{R}}" },
+    { line: "\\gdef\\R{\\mathbb{R}}\\R + 1", prefix: "\\gdef\\R{\\mathbb{R}}" },
+    { error: "empty formula" },
+  ]);
+});
+
+test("texLine: a comment after \\\\ is still a comment", () => {
+  assert.deepEqual(texLine("a \\\\% row note\nb"), ["a \\\\ b", null]);
+});
+
+test("mermaidSvg leaves label text alone", () => {
+  const r = mermaidSvg(`<svg viewBox="0 0 10 10"><text style="font-family:Verdana">set font-family: x</text></svg>`, "'A', sans-serif");
+  assert.match(r.svg, /style="font-family:'A', sans-serif">set font-family: x</);
 });

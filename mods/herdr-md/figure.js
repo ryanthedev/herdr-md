@@ -65,10 +65,27 @@ export function macros(tex) {
 // [line, null] or [null, error]. Comments end at their line, so drop them before
 // joining; \require is MathJax's package loader.
 export function texLine(src) {
-  const line = src.replace(/(^|[^\\])%.*$/gm, "$1").replace(/\\require\{[^}]*\}/g, "").replace(/\s*\n\s*/g, " ").trim();
+  const line = src.replace(/(^|[^\\])((?:\\\\)*)%.*$/gm, "$1$2").replace(/\\require\{[^}]*\}/g, "").replace(/\s*\n\s*/g, " ").trim();
   if (!line) return [null, "empty formula"];
   if (line.startsWith("#")) return [null, "TeX error: # outside a macro"];
   return [line, null];
+}
+
+// Every macro definition in a batch's formulas, as \gdef: checked alone before any is carried.
+export const texDefs = srcs => [...new Set(srcs.flatMap(s => { const [line] = texLine(s); return line ? macros(line).defs : []; }))];
+
+// A batch's formulas as render-svg lines: [{ line, prefix } | { error }]. A formula may use
+// macros an earlier one defined, as it could with MathJax; only definitions `ok` accepts are
+// carried, so one render-svg rejects fails its own formula alone.
+export function texBatch(srcs, ok) {
+  const carried = [];
+  return srcs.map(src => {
+    const [line, error] = texLine(src);
+    if (error) return { error };
+    const m = macros(line), prefix = carried.join("");
+    carried.push(...m.defs.filter(d => ok(d) && !carried.includes(d)));
+    return { line: prefix + m.line, prefix };
+  });
 }
 
 // One render-svg run's output: stderr has "OK n …" or "ERR n … — message" per input
@@ -146,7 +163,7 @@ export function mermaidSvg(svg, css, scale = BASE_SCALE) {
     // <style> quotes names with a raw ": an unmatched leftover makes the value invalid,
     // and a tspan it reaches falls back to serif instead of inheriting.
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, s => s.replace(/font-family:(?:"[^"]*"|[^;"}<])*/g, `font-family:${css}`))
-    .replace(/font-family:(?:&quot;|&#39;|[^;"}<])*/g, `font-family:${css}`)
-    .replace(/font-family="[^"]*"/g, `font-family="${css}"`);
+    .replace(/\sstyle="[^"]*"/g, a => a.replace(/font-family:(?:&quot;|&#39;|[^;"])*/g, `font-family:${css}`))
+    .replace(/\sfont-family="[^"]*"/g, ` font-family="${css}"`);
   return { svg, w: Math.round(w), h: Math.round(h) };
 }
