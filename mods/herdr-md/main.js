@@ -94,9 +94,10 @@ class Video extends View {
 
 const MODIFIER_KEYS = ["shift", "control", "alt", "platform", "function", "capslock"];
 // The app only loads images from its own folder, so local images are copied
-// here first. Hidden folder: saving into it doesn't hot-reload the mod.
+// here first; renderer jobs files pass through it too. Hidden folder: saving
+// into it doesn't hot-reload the mod.
 const CACHE = `mods/${MOD}/.cache`;
-let jobSeq = 0, swept;
+let jobSeq = 0, swept;   // jobs file names; the once-per-load sweep of stale ones
 const REMOTE_POLL = 1500;   // ms between stats of a remote file
 const REMOTE_HOME = {};   // machine -> promise of its $HOME
 const REMOTE_IMG_MAX = 20 << 20, REMOTE_VIDEO_MAX = 32 << 20;
@@ -906,7 +907,7 @@ export default class Md extends View {
     if (!jobs.length) { for (const [tok, key] of waiting) tok.fig = key; return; }
     try {
       await exec("mkdir", ["-p", root]);
-      const r = await this.runRenderer(JSON.stringify(jobs));
+      const r = await this.runRenderer(jobs);
       if (r.code !== 0 || !r.stdout) throw new Error((r.stderr || `renderer exited ${r.code}`).trim().split("\n").pop().slice(0, 200));
       const out = JSON.parse(r.stdout);
       for (const res of out) {
@@ -933,9 +934,10 @@ export default class Md extends View {
     // Through a file: Herdr's exec() won't start a program given an argument of about 1 KB or more.
     const file = `${appHome()}/${CACHE}/jobs-${Date.now()}-${++jobSeq}.json`;
     await exec("mkdir", ["-p", `${appHome()}/${CACHE}`]);
-    // Once per load: a crash or forced quit mid-render skips the rm below.
+    // Once per load: a crash mid-render skips the rm below. A minute is safe, as
+    // render.mjs reads its jobs file at start.
     swept ??= exec("find", [`${appHome()}/${CACHE}`, "-maxdepth", "1", "-name", "jobs-*.json", "-mmin", "+1", "-delete"]).catch(() => {});
-    await writeTextFile(file, jobs, null);
+    await writeTextFile(file, JSON.stringify(jobs), null);   // null: a new file
     try { return await exec("node", [`${dir}/render.mjs`, file]); }
     finally { exec("rm", ["-f", file]).catch(() => {}); }
   }
@@ -1064,7 +1066,7 @@ export default class Md extends View {
             const keyOf = j => j.out.split("/").pop().replace(/\.svg$/, "");
             try {
               await exec("mkdir", ["-p", `${appHome()}/${FIG}`]);
-              const r = await this.runRenderer(JSON.stringify(jobs));
+              const r = await this.runRenderer(jobs);
               if (r.code !== 0 || !r.stdout) throw new Error((r.stderr || `renderer exited ${r.code}`).trim().split("\n").pop());
               for (const res of JSON.parse(r.stdout)) this.figs[keyOf(res)] = res.error ? { error: res.error } : { path: `${FIG}/${res.out.split("/").pop()}`, w: res.w, h: res.h };
             } catch (e) { for (const j of jobs) this.figs[keyOf(j)] = { error: String(e) }; }
@@ -1369,8 +1371,8 @@ export default class Md extends View {
   hiRes(tok, cx) {
     const t = theme(), root = `${appHome()}/${FIG}`, out = `${root}/${tok.fig}@4.png`, z = this.zoom;
     cx.spawn(async cx => {
-      const r = await this.runRenderer(JSON.stringify([{ kind: "mermaid", scale: 4, src: tok.text, out, font: settings().font_family || "sans-serif",
-        colors: { fg: t.foreground, surface: t.surface, raised: t.raised, bg: t.background, blue: t.ansi4, purple: t.ansi5, dim: t.dim } }]));
+      const r = await this.runRenderer([{ kind: "mermaid", scale: 4, src: tok.text, out, font: settings().font_family || "sans-serif",
+        colors: { fg: t.foreground, surface: t.surface, raised: t.raised, bg: t.background, blue: t.ansi4, purple: t.ansi5, dim: t.dim } }]);
       let res = null; try { res = JSON.parse(r.stdout)[0]; } catch {}
       if (this.zoom !== z || !res || res.error) return;
       z.hi = `${FIG}/${tok.fig}@4.png`; cx.notify();
