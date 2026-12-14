@@ -109,6 +109,19 @@ export function splitChunks(text, size = CHUNK) {
   return out;
 }
 
+// Ready a file's text for lexing. Windows (CRLF) and old Mac (CR) line endings
+// become \n, or every block after the first reports the wrong line number. YAML
+// front matter (--- … --- or --- … ... as the very first lines) would otherwise
+// lex as a thematic break followed by one setext heading holding every field, so
+// it becomes a yaml code fence: the two fence lines replace the two delimiter
+// lines, and every line keeps its number.
+export function prepSource(text) {
+  text = text.replace(/\r\n?/g, "\n");
+  const m = /^---[ \t]*\n([\s\S]*?\n)?(?:---|\.\.\.)[ \t]*(\n|$)/.exec(text);
+  if (!m) return text;
+  return "```yaml\n" + (m[1] ?? "") + "```" + m[2] + text.slice(m[0].length);
+}
+
 // The start of a huge file: up to `max` characters, cut at a boundary (else at
 // a line end). { text, cut, lines, total } (lines shown / lines in the file).
 export function capSource(text, max = LEX_MAX) {

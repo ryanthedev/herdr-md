@@ -3,7 +3,7 @@
 // never cut a block that can hold a blank line, line numbers must be the file's
 // own, and the chunked tokens must match lexing the whole file at once.
 import assert from "node:assert/strict";
-import { marked, boundaries, splitChunks, capSource, lexAll, blocks, statementLines, CHUNK, LEX_MAX } from "../mods/herdr-md/lex.js";
+import { marked, boundaries, splitChunks, capSource, prepSource, lexAll, blocks, statementLines, CHUNK, LEX_MAX } from "../mods/herdr-md/lex.js";
 
 let n = 0;
 const t = (name, f) => { f(); n++; console.log("ok  ", name); };
@@ -282,6 +282,29 @@ t("a $$ formula wrapped across lines stays inline and leaves the next block alon
   assert.equal(toks[2].text, "a=b");
   const big = Array.from({ length: 40 }, (_, i) => `Fit\n$$(v_${i},\n\\theta)$$ fit.\n\n$$\ny_${i} = 1\n$$\n`).join("\n");
   assert.equal(lexAll(big, 200).blocks.filter(b => b.type === "math").length, 40);
+});
+
+t("front matter becomes a yaml code block and keeps every line number", () => {
+  const doc = "---\ntitle: Notes\ndate: 2026-12-14\n---\n\n# Heading\n\nText.\n";
+  const src = prepSource(doc);
+  assert.equal(src.split("\n").length, doc.split("\n").length);
+  const bs = lexAll(src).blocks;
+  assert.deepEqual(bs.map(b => b.type), ["code", "heading", "paragraph"]);
+  assert.equal(bs[1].from, 6);
+});
+
+t("front matter closed with ... or left empty is still a yaml block; a later --- is untouched", () => {
+  assert.equal(prepSource("---\na: 1\n...\nText\n"), "```yaml\na: 1\n```\nText\n");
+  assert.equal(prepSource("---\n---\nText\n"), "```yaml\n```\nText\n");
+  const rule = "Text\n\n---\n\nMore\n";
+  assert.equal(prepSource(rule), rule);
+});
+
+t("CRLF and CR line endings give the same blocks and line numbers as LF", () => {
+  const lf = "# One\n\nPara.\n\n## Two\n\n- item\n";
+  const want = lexAll(prepSource(lf)).blocks.map(b => [b.type, b.from]);
+  assert.deepEqual(lexAll(prepSource(lf.replace(/\n/g, "\r\n"))).blocks.map(b => [b.type, b.from]), want);
+  assert.deepEqual(lexAll(prepSource(lf.replace(/\n/g, "\r"))).blocks.map(b => [b.type, b.from]), want);
 });
 
 console.log(`${n} passed`);

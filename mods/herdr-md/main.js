@@ -16,7 +16,7 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input } from "gpui-base";
 import { props, readTextFile, watchFolder, exec, theme, settings, home, appHome, nextCommand, panes, spaces, focused, run, shared } from "herdr";
-import { marked, splitChunks, capSource, refDefs, lexChunk, blocks, LEX_MAX } from "./lex.js";
+import { marked, splitChunks, capSource, prepSource, refDefs, lexChunk, blocks, LEX_MAX } from "./lex.js";
 import { inlineMath, splitInline, texToUnicode } from "./tex.js";
 import { hash as bhash, diffBlocks, slug, labelOf, inlineRoles, footnoteBackId, alertOf, ALERTS, nextNumberMode, ordinals, gutterLabel, nextLook, nextMotion, parseCursorPref, cursorParts, LOOK_NAMES } from "./doc.js";
 import { cacheFlow } from "./flow-cache.js";
@@ -316,11 +316,12 @@ export default class Md extends View {
           if (!/exceeds/i.test(String(e))) throw e;
           const [head, wc] = await Promise.all([this.ex("head", ["-c", String(LEX_MAX + 4096), file]), this.ex("wc", ["-l", file])]);
           if (head.code !== 0) throw e;
-          text = head.stdout;
+          text = prepSource(head.stdout);
           cap = { ...capSource(text, Math.min(LEX_MAX, text.length - 4096)), total: parseInt(wc.stdout, 10) || 0 };
         }
         if (stale()) return;
         if (text === null) { this.error = this.on ? `File not found on ${this.on}` : "File not found"; return cx.notify(); }
+        if (!cap) text = prepSource(text);
         cap ??= capSource(text);
         const chunks = splitChunks(cap.text);
         const links = chunks.length > 1 ? refDefs(cap.text) : null;
