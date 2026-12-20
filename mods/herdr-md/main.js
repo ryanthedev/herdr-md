@@ -15,9 +15,11 @@
 // videos are copied here (base64 over exec) because the app only draws local files.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input } from "gpui-base";
-import { props, readTextFile, watchFolder, exec, theme, settings, home, appHome, nextCommand, panes, spaces, focused, run, shared } from "herdr";
+import { props, readTextFile, watchFolder, exec, theme, settings, home, appHome, nextCommand, panes, spaces, focused, run, shared, checking } from "herdr";
+
 import { marked, splitChunks, capSource, refDefs, lexChunk, blocks, LEX_MAX } from "./lex.js";
 import { inlineMath, splitInline, texToUnicode } from "./tex.js";
+import { tools } from "./tools.js";
 import { hash as bhash, diffBlocks, slug, labelOf, inlineRoles, footnoteBackId, alertOf, ALERTS, nextNumberMode, ordinals, gutterLabel, nextLook, nextMotion, parseCursorPref, cursorParts, LOOK_NAMES } from "./doc.js";
 import { cacheFlow } from "./flow-cache.js";
 import { listFiles, parseRecent, pushRecent, rank, runs, previewSource, parseConfig, layoutOf, sizeOf, within, shape, shorten } from "./picker.js";
@@ -54,7 +56,7 @@ const HELP = [[
     ["ctrl-v", "open in a split to the right"], ["ctrl-d ctrl-u", "scroll the preview"], ["Esc", "close"],
     ["cmd-shift-o", "anywhere in Herdr: a new viewer, picker open (keys.json)"]]],
 ], [
-  ["READ", [["ctrl-p", "find a markdown file, with preview (ctrl-f: folders, ctrl-g: up a folder)"], ["o", "outline"], ["Enter", "fold a heading, follow a link, zoom a figure, play a video"], ["O", "open a video in QuickTime"], ["Backspace", "back after a link"],
+  ["READ", [["ctrl-p", "find a markdown file, with preview (ctrl-f: folders, ctrl-g: up a folder)"], ["o", "outline"], ["Enter", "fold a heading, follow a link, zoom a figure, play a video"], ["O", "open a video in the system player"], ["Backspace", "back after a link"],
     ["za zc zo", "toggle / close / open fold"], ["zM zR", "fold / unfold all"], ["] [", "next / previous change"], ["c", "clear change marks"],
     ["/", "search"], ["n N", "next / previous match or note"], ["#", "line numbers: absolute, relative, off (remembered)"],
     ["C", "cursor look: highlight, number badge, lift"], ["B", "cursor motion: blink (default), steady, pulse, grow"]]],
@@ -204,6 +206,7 @@ export default class Md extends View {
     this.remember(this.file);
     readTextFile(CURSOR_PREF()).catch(() => null).then(text => { const p = parseCursorPref(text); this.look = p.look; this.cmotion = p.motion; this.numbers = p.numbers; cx.notify(); });
     this.load(cx);
+    if (checking()) return;   // the watchers and the command loop never settle; a check would strand them
     this.watch(cx);
     this.watchNotes(cx);
     // "focus" also arrives when a popup over this pane closes, e.g. the leader
@@ -471,16 +474,16 @@ export default class Md extends View {
       this.history.push({ file: this.file, cursor: this.cursor });
       this.jumpAnchor(url.slice(1)); return cx.notify();
     }
-    // Links come from untrusted documents: never hand `open` anything it could
+    // Links come from untrusted documents: never hand the opener anything it could
     // run. Web and mail links go to the browser or mail app; local non-markdown
-    // files are only revealed in Finder; other schemes are refused.
-    if (/^(https?|mailto):/i.test(url)) { exec("open", [url]); return; }
+    // files are only revealed in the file manager (tools.js); other schemes are refused.
+    if (/^(https?|mailto):/i.test(url)) { exec("sh", ["-c", tools().open, "open", url]); return; }
     if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith("file:")) { this.flash = `not opening ${url.split(":")[0]}: links`; return cx.notify(); }
     const [path, frag = null] = url.replace(/^file:\/\//, "").split("#");
     const abs = path.startsWith("/") ? path : `${dirname(this.file)}/${decodeURIComponent(path)}`.replace(/\/\.\//g, "/");
     if (/\.(md|markdown|mdx)$/i.test(abs)) this.navigate(abs, frag, cx, true);
-    else if (this.on) { this.flash = `${abs.split("/").pop()} is on ${this.on}: can't show it in Finder`; cx.notify(); }
-    else { exec("open", ["-R", abs]); this.flash = "shown in Finder"; cx.notify(); }
+    else if (this.on) { this.flash = `${abs.split("/").pop()} is on ${this.on}: can't show it in ${tools().revealName}`; cx.notify(); }
+    else { exec("sh", ["-c", tools().reveal, "reveal", abs]); this.flash = `shown in ${tools().revealName}`; cx.notify(); }
   }
 
   navigate(file, frag, cx, push) {
@@ -717,7 +720,7 @@ export default class Md extends View {
       } else ok = (await exec("cp", ["-p", abs, local])).code === 0;
       if (!ok) { this.images[href] = { missing: true }; continue; }
       let w = 800, h = 450;
-      const s = await exec("sips", ["-g", "pixelWidth", "-g", "pixelHeight", abs]);
+      const s = await exec("sh", ["-c", tools().imageSize, "size", abs]);
       const mw = s.stdout.match(/pixelWidth: (\d+)/), mh = s.stdout.match(/pixelHeight: (\d+)/);
       if (mw && mh) { w = +mw[1]; h = +mh[1]; }
       this.images[href] = { path: `${CACHE}/${name}`, w, h };
@@ -757,7 +760,7 @@ export default class Md extends View {
         v.abs = local;
       } else {
         v.abs = src;
-        const st = await exec("stat", ["-f", "%m:%z", v.abs]);
+        const st = await exec("sh", ["-c", STAT_SH, "stat", v.abs]);   // GNU or BSD stat, like remote files
         if (st.code !== 0) { v.missing = true; continue; }
         sig = st.stdout.trim();
       }
@@ -872,7 +875,7 @@ export default class Md extends View {
     const n = this.videoList.indexOf(tok.href);
     return v_flex().my(8).gap(6).items_center()
       .child(div().id(`video-${n}`).cursor_pointer().on_click((_e, cx) => this.videoCmd(n, "toggle", undefined, cx)).child(v.entity))
-      .child(div().text_size(13).text_color(t.dim).italic().child(`${tok.text ? tok.text + " · " : ""}Enter plays · O opens in QuickTime`));
+      .child(div().text_size(13).text_color(t.dim).italic().child(`${tok.text ? tok.text + " · " : ""}Enter plays · O opens in ${tools().playerName}`));
   }
 
   figKey(tok) {
@@ -1128,7 +1131,7 @@ export default class Md extends View {
           .child(h_flex().h(28).px(12).items_center().justify_between().border_b(1).border_color(t.border).text_size(12).text_color(t.dim)
             .child(div().child(tok.lang || "text"))
             .child(div().id(`${id}-copy`).px(8).rounded(4).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-              .on_click(() => exec("sh", ["-c", 'printf %s "$1" | LANG=en_US.UTF-8 pbcopy', "copy", tok.text])).child("copy")))
+              .on_click(() => exec("sh", ["-c", tools().copy, "copy", tok.text])).child("copy")))
           .child(div().h(Math.min(lines, 40) * 20 + 4).child(Editor.new(tok.state).size_full()));
       }
       case "blockquote": {
@@ -1315,8 +1318,8 @@ export default class Md extends View {
     return im ? this.videoList.indexOf(im.href) : -1;
   }
 
-  // O: open the clip in QuickTime Player. Only video files reach this, and only
-  // that app is asked to open them, so a document can't launch anything else.
+  // O: open the clip in the system player (tools.js). Only video files reach this,
+  // and only that player is asked to open them, so a document can't launch anything else.
   // QuickTime sniffs content too (an "x.mp4" HLS playlist makes it fetch URLs),
   // so only a clip that passed the container check opens, and it is re-probed
   // first: the cache key is path+mtime+size, which a swapped file can match.
@@ -1327,7 +1330,7 @@ export default class Md extends View {
     cx.spawn(async cx => {
       const probe = await this.probeVideo(v.abs);
       if (probe.error) { v.error = probe.error; this.flash = `O: couldn't prepare: ${probe.error}`; return cx.notify(); }
-      exec("open", ["-a", "QuickTime Player", v.abs]); this.flash = "opened in QuickTime Player"; cx.notify();
+      exec("sh", ["-c", tools().play, "play", v.abs]); this.flash = `opened in ${tools().playerName}`; cx.notify();
     });
   }
 
@@ -1911,7 +1914,7 @@ export default class Md extends View {
     exec("sh", ["-c", 'mkdir -p "$1" && printf %s "$2" > "$1/.cursor.$$" && mv -f "$1/.cursor.$$" "$1/cursor.json"', "cursor", NOTES(), JSON.stringify({ look: this.look, motion: this.cmotion, numbers: this.numbers })]);
   }
 
-  yank() { const { text } = this.selection(); exec("sh", ["-c", 'printf %s "$1" | LANG=en_US.UTF-8 pbcopy', "yank", text]); this.flash = "copied"; }
+  yank() { const { text } = this.selection(); exec("sh", ["-c", tools().copy, "yank", text]); this.flash = "copied"; }
 
   // Pin the selection for Claude: `mdh sel` prints it.
   share() {

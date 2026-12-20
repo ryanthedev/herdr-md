@@ -22,7 +22,7 @@ Herdr's own docs are the truth: `~/.config/herdr-app/AGENTS.md`, `gpui-kit.d.ts`
 - `"focus"` from `nextCommand()` also fires when a popup over the pane closes: re-take the keyboard only if `panes()` still shows this mod focused ~60ms later.
 - Don't name a View method `render` for anything else; don't store derived data in a marked token's `text`.
 - `pbcopy` needs `LANG=en_US.UTF-8` or non-ASCII is mangled.
-- Links come from untrusted docs: only http(s)/mailto go to `open`; local files are `open -R`.
+- Links come from untrusted docs: only http(s)/mailto go to the opener; local files are only revealed. Both come from `tools.js`, one set per platform (`open`/`open -R` on macOS, `xdg-open` on Linux).
 - theGrid's `bfd` hotkey daemon swallows `cmd-h`/`cmd-l` system-wide unless `bfd.yaml` has an `apps: Herdr:` override.
 - `thegrid input click|drag|move` read a negative coordinate (a display above the main one) as a flag: put `--` before the numbers. A Herdr started from the CLI is invisible to theGrid; start an isolated one as an app: `open -n -a Herdr --env HERDR_APP_HOME=…`.
 - A long-running main window can exhaust its shared mod JS runtime: every mod, built-ins too, then shows "did not load: Null\"null\"" until Herdr restarts. Bound anything that grows with file size (marked.lexer is superlinear in QuickJS); verify in an isolated Herdr (HERDR_APP_HOME=~/.cache/hdt-md; `~/.cache/hdt` is herdr-draw's), not by reloading.
